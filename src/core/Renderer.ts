@@ -70,8 +70,15 @@ export class Renderer {
     this.renderPass.camera = camera;
   }
 
-  render(dt: number) {
+  render(dt: number, overlay?: { scene: THREE.Scene; camera: THREE.Camera }) {
     this.composer.render(dt);
+    if (overlay) {
+      // drawn straight onto the final image, after tone mapping (lens effects)
+      this.gl.autoClear = false;
+      this.gl.setRenderTarget(null);
+      this.gl.render(overlay.scene, overlay.camera);
+      this.gl.autoClear = true;
+    }
   }
 
   get dpr() {

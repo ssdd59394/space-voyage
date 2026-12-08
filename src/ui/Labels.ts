@@ -28,6 +28,21 @@ export class Labels {
     this.entries.push({ el, get, radius });
   }
 
+  /** Bodies that can hide labels behind them. */
+  occluders: { c: THREE.Vector3; r: number }[] = [];
+
+  private occluded(camera: THREE.Camera, p: THREE.Vector3, dist: number) {
+    const dir = p.clone().sub(camera.position).normalize();
+    for (const o of this.occluders) {
+      if (o.c === p) continue;
+      const rel = o.c.clone().sub(camera.position);
+      const along = rel.dot(dir);
+      if (along <= 0 || along >= dist) continue;
+      if (rel.addScaledVector(dir, -along).length() < o.r) return true;
+    }
+    return false;
+  }
+
   update(camera: THREE.PerspectiveCamera, hidden?: (index: number) => boolean) {
     const w = window.innerWidth, h = window.innerHeight;
     const pxPerUnit = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
@@ -41,7 +56,7 @@ export class Labels {
     for (const { e, i, p, dist } of items) {
       this.v.copy(p).project(camera);
       const onScreen = this.v.z < 1 && Math.abs(this.v.x) < 1.1 && Math.abs(this.v.y) < 1.1;
-      let show = this.visible && onScreen && !(hidden?.(i));
+      let show = this.visible && onScreen && !(hidden?.(i)) && !this.occluded(camera, p, dist);
       let x = 0, y = 0;
       const hw = e.el.offsetWidth / 2 + 4 || 40;
       if (show) {

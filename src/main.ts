@@ -7,6 +7,9 @@ import { Nebula } from './scene/Nebula';
 import { SolarSystem } from './scene/SolarSystem';
 import { PLANETS } from './scene/planetData';
 import type { Planet } from './scene/Planet';
+import { ShootingStars } from './scene/ShootingStars';
+import { LensFlare } from './scene/LensFlare';
+import { SUN_RADIUS } from './scene/planetData';
 import { ProceduralTextures } from './textures/ProceduralTextures';
 import { TextureManager } from './textures/TextureManager';
 import { Labels } from './ui/Labels';
@@ -72,6 +75,9 @@ async function main() {
   const system = new SolarSystem(q, procedural, textures, (i) => loading.set(0.2 + 0.5 * ((i + 1) / PLANETS.length), `Charting ${PLANETS[i].name}…`));
   scene.add(system.group);
   textures.load('sun', true).then((t) => t && system.sun.setMap(t));
+  const meteors = new ShootingStars(4);
+  scene.add(meteors.group);
+  const flare = new LensFlare(0.55);
   await nextFrame();
 
   loading.set(0.78, 'Compiling shaders…');
@@ -94,6 +100,11 @@ async function main() {
   controls.minDistance = 60;
   controls.maxDistance = 2600;
   controls.target.copy(OVERVIEW_LOOK);
+  // after a few idle seconds the camera drifts slowly around the target
+  let lastInput = performance.now();
+  for (const ev of ['pointerdown', 'wheel', 'touchstart', 'keydown'] as const) {
+    window.addEventListener(ev, () => (lastInput = performance.now()), { passive: true });
+  }
 
   // ---------------------------------------------------------------- UI
   const landing = document.getElementById('landing')!;
@@ -104,6 +115,7 @@ async function main() {
   const labels = new Labels(document.getElementById('labels')!);
   labels.add('Sun', () => system.sun.group.position, 20);
   system.planets.forEach((p) => labels.add(p.def.name, () => p.worldPos, p.def.radius, () => focusPlanet(p)));
+  labels.occluders = [{ c: system.sun.group.position, r: SUN_RADIUS }, ...system.planets.map((p) => ({ c: p.worldPos, r: p.def.radius }))];
 
   let mode: Mode = 'landing';
   let focused: Planet | null = null;
@@ -250,7 +262,7 @@ async function main() {
     const time = clock.getElapsed();
     pointerSmooth.lerp(pointer, damp(3, dt));
 
-    system.update(time, dt, yearsPerSecond);
+    system.update(time, dt, yearsPerSecond, renderer.dpr);
 
     // lazy high-res textures when the camera gets close
     for (const p of system.planets) {
@@ -305,6 +317,9 @@ async function main() {
       controls.target.copy(focused.worldPos);
       lastPlanetPos.copy(focused.worldPos);
     }
+    const idle = (performance.now() - lastInput) / 1000;
+    controls.autoRotate = !q.reducedMotion && idle > 7 && (mode === 'overview' || mode === 'focus');
+    controls.autoRotateSpeed = mode === 'focus' ? 0.35 : 0.2;
     if (controls.enabled) controls.update(dt);
 
     // orbit lines fade in after launch, dim while focused on a planet
@@ -316,7 +331,11 @@ async function main() {
     nebula.update(camera);
     labels.update(camera, (i) => mode === 'focus' && i > 0 && system.planets[i - 1] === focused);
 
-    renderer.render(dt);
+    meteors.update(dt, camera, !q.reducedMotion && mode !== 'transition');
+    const occluders = system.planets.map((p) => ({ c: p.worldPos, r: p.def.radius }));
+    flare.update(camera, system.sun.group.position, SUN_RADIUS, occluders, dt);
+
+    renderer.render(dt, flare.visible ? flare : undefined);
 
     if (fpsEl) {
       fpsFrames++;
@@ -337,7 +356,7 @@ async function main() {
   mode = 'landing';
 
   // expose for debugging in the console
-  Object.assign(window, { __space: { scene, camera, system, renderer, missing } });
+  Object.assign(window, { __space: { scene, camera, controls, system, renderer, missing } });
 }
 
 main().catch((err) => {

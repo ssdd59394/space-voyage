@@ -3,6 +3,7 @@ import type { PlanetDef } from './planetData';
 import { MapOutput, type ProceduralTextures } from '../textures/ProceduralTextures';
 import type { TextureManager } from '../textures/TextureManager';
 import { makeRingTexture } from '../textures/ringTexture';
+import { makeAurora } from './Aurora';
 
 const ATMO_VERT = /* glsl */ `
 varying vec3 vWorld;
@@ -123,6 +124,7 @@ export class Planet {
   private hiResState: 'none' | 'loading' | 'done' = 'none';
   private ringUniforms?: Uniforms;
   private atmoUniforms?: Uniforms;
+  private auroraUniforms?: Uniforms;
   readonly worldPos = new THREE.Vector3();
 
   constructor(
@@ -147,6 +149,7 @@ export class Planet {
       uCloudOffset: { value: 0 },
       uAtmoColor: { value: new THREE.Color(def.atmosphere?.color ?? 0xffffff) },
       uAtmoRim: { value: (def.atmosphere?.strength ?? 0) * 0.25 },
+      uNightRimColor: { value: new THREE.Color(def.atmosphere?.color ?? 0x9fb4d8).lerp(new THREE.Color(0x7f9cff), 0.4) },
       uRingMap: { value: null },
       uRingInner: { value: 0 },
       uRingOuter: { value: 0 },
@@ -177,6 +180,17 @@ export class Planet {
     if (def.kind === 2) this.setupEarth(lowResWidth, segments);
     if (def.atmosphere) this.setupAtmosphere();
     if (def.rings) this.setupRings();
+    const aurora: Partial<Record<string, [number, number, number, number]>> = {
+      earth: [0x3dff8a, 0xb85cff, 68, 1.6],
+      jupiter: [0x6f8bff, 0xd27bff, 74, 1.3],
+      saturn: [0xff7ad8, 0x8a7bff, 76, 1.0],
+    };
+    const au = aurora[def.id];
+    if (au) {
+      const a = makeAurora(def.radius * 1.018, this.uniforms.uSunPos, au[0], au[1], au[2], au[3]);
+      this.auroraUniforms = a.uniforms;
+      this.tiltGroup.add(a.mesh);
+    }
 
     this.orbitLine = Planet.makeOrbitLine(def.orbit);
     this.update(0, 0);
@@ -221,6 +235,7 @@ uniform sampler2D uCloudMap;
 uniform float uCloudOffset;
 uniform vec3 uAtmoColor;
 uniform float uAtmoRim;
+uniform vec3 uNightRimColor;
 uniform sampler2D uRingMap;
 uniform float uRingInner;
 uniform float uRingOuter;
@@ -252,6 +267,13 @@ uniform vec3 uPlanetCenter;`,
   float nightMask = smoothstep(0.08, -0.18, sunNdl);
   totalEmissiveRadiance += texture2D(uNightMap, vMapUv).rgb * nightMask * uNightIntensity;
 #endif
+  // night side: faint cool rim so the silhouette reads against space (skyglow / reflected starlight)
+  {
+    vec3 Vn = normalize(cameraPosition - vWPos);
+    float nf = 1.0 - max(dot(normalize(vWNormal), Vn), 0.0);
+    float darkSide = smoothstep(0.15, -0.35, sunNdl);
+    totalEmissiveRadiance += uNightRimColor * (pow(nf, 2.5) * 0.12 + 0.004) * darkSide;
+  }
 #ifdef USE_ATMO_RIM
   vec3 Vw = normalize(cameraPosition - vWPos);
   float fres = pow(1.0 - max(dot(normalize(vWNormal), Vw), 0.0), 4.0);
@@ -461,5 +483,6 @@ uniform vec3 uPlanetCenter;`,
     this.uniforms.uPlanetCenter.value.copy(this.worldPos);
     (this.uniforms.uRingNormal.value as THREE.Vector3).set(0, 1, 0).applyQuaternion(this.tiltGroup.getWorldQuaternion(new THREE.Quaternion()));
     if (this.atmoUniforms) this.atmoUniforms.uCenter.value.copy(this.worldPos);
+    if (this.auroraUniforms) this.auroraUniforms.uTime.value += dt;
   }
 }

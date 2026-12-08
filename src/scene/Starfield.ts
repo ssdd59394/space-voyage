@@ -77,7 +77,9 @@ export class Starfield {
       vertexShader: VERT,
       fragmentShader: FRAG,
       uniforms: this.uniforms,
-      transparent: true,
+      // Not "transparent": that would draw stars after (and over) the planets.
+      // In the opaque pass with a low renderOrder they go first and planets cover them.
+      transparent: false,
       depthWrite: false,
       depthTest: false,
       blending: THREE.AdditiveBlending,

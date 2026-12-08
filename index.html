@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <title>Voyager — Journey Through the Solar System</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <canvas id="scene" aria-label="3D view of space"></canvas>
+
+    <div id="loading" role="status" aria-live="polite">
+      <div class="loading-inner">
+        <div class="loading-title">VOYAGER</div>
+        <div class="loading-bar"><div class="loading-fill"></div></div>
+        <div class="loading-text">Calibrating star charts…</div>
+      </div>
+    </div>
+
+    <section id="landing" class="hidden" aria-label="Start">
+      <h1 class="title">VOYAGER</h1>
+      <p class="subtitle">A journey through the Solar System</p>
+      <button id="launch" class="launch-btn" type="button"><span>Launch</span></button>
+    </section>
+
+    <div id="labels" aria-hidden="true"></div>
+
+    <nav id="hud" class="hidden" aria-label="Controls">
+      <button id="btn-overview" class="hud-btn hidden" type="button">← Solar System</button>
+      <div id="focus-name" class="focus-name"></div>
+      <div class="hud-hint">Drag to orbit · Scroll / pinch to zoom · Click a planet</div>
+    </nav>
+  </body>
+  <script type="module" src="/src/main.ts"></script>
+</html>

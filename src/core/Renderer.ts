@@ -1,0 +1,80 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+import { detectQuality, type Quality } from './quality';
+
+/**
+ * WebGL renderer with an HDR (half-float) pipeline:
+ * scene -> MSAA HDR target -> bloom -> ACES tone mapping + sRGB (OutputPass) [-> SMAA on low tier].
+ */
+export class Renderer {
+  readonly gl: THREE.WebGLRenderer;
+  readonly composer: EffectComposer;
+  readonly bloom: UnrealBloomPass;
+  readonly quality: Quality;
+  private renderPass: RenderPass;
+  private pixelRatio = 1;
+
+  constructor(canvas: HTMLCanvasElement, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+    this.gl = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false, // MSAA happens on the composer's HDR target instead
+      powerPreference: 'high-performance',
+      stencil: false,
+    });
+    this.quality = detectQuality(this.gl.capabilities.maxTextureSize);
+    this.gl.outputColorSpace = THREE.SRGBColorSpace;
+    this.gl.toneMapping = THREE.ACESFilmicToneMapping;
+    this.gl.toneMappingExposure = 1.0;
+
+    const size = this.size();
+    this.pixelRatio = Math.min(devicePixelRatio, this.quality.maxPixelRatio);
+    this.gl.setPixelRatio(this.pixelRatio);
+    this.gl.setSize(size.x, size.y, false);
+
+    const target = new THREE.WebGLRenderTarget(size.x * this.pixelRatio, size.y * this.pixelRatio, {
+      type: THREE.HalfFloatType,
+      samples: this.quality.msaa,
+    });
+    this.composer = new EffectComposer(this.gl, target);
+    this.renderPass = new RenderPass(scene, camera);
+    this.composer.addPass(this.renderPass);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.6, 0.35, 0.95);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+    if (this.quality.msaa === 0) this.composer.addPass(new SMAAPass());
+
+    window.addEventListener('resize', () => this.resize(camera));
+    this.resize(camera);
+  }
+
+  private size() {
+    return new THREE.Vector2(window.innerWidth, window.innerHeight);
+  }
+
+  resize(camera: THREE.PerspectiveCamera) {
+    const s = this.size();
+    this.pixelRatio = Math.min(devicePixelRatio, this.quality.maxPixelRatio);
+    this.gl.setPixelRatio(this.pixelRatio);
+    this.gl.setSize(s.x, s.y, false);
+    this.composer.setPixelRatio(this.pixelRatio);
+    this.composer.setSize(s.x, s.y);
+    camera.aspect = s.x / s.y;
+    camera.updateProjectionMatrix();
+  }
+
+  setCamera(camera: THREE.Camera) {
+    this.renderPass.camera = camera;
+  }
+
+  render(dt: number) {
+    this.composer.render(dt);
+  }
+
+  get dpr() {
+    return this.pixelRatio;
+  }
+}

@@ -97,3 +97,60 @@ html, body {
   .launch-btn, .launch-btn::before { animation: none; }
   #landing, #loading { transition-duration: 0.3s; }
 }
+
+/* view toggle */
+.view-btn { left: auto; right: max(16px, env(safe-area-inset-right)); }
+
+/* holo map label */
+.holo-label {
+  position: fixed; left: 0; top: 0; z-index: 6; pointer-events: none;
+  font-size: 0.7rem; letter-spacing: 0.25em; text-transform: uppercase; color: #bff4ff;
+  padding: 3px 9px; border-radius: 3px; border: 1px solid rgba(111,227,255,0.6);
+  background: rgba(4,22,34,0.55); text-shadow: 0 0 8px rgba(111,227,255,0.9);
+  box-shadow: 0 0 14px rgba(111,227,255,0.25); white-space: nowrap;
+}
+.holo-label.selected { color: #ffd9a0; border-color: rgba(255,179,71,0.8); text-shadow: 0 0 8px rgba(255,179,71,0.9); }
+
+/* destination card */
+.dest-card {
+  position: fixed; z-index: 9; right: max(16px, env(safe-area-inset-right)); top: 50%; transform: translateY(-50%);
+  width: min(300px, 80vw); padding: 18px 20px 16px; border-radius: 14px;
+  background: linear-gradient(160deg, rgba(10,24,40,0.78), rgba(6,12,22,0.7));
+  border: 1px solid rgba(111,227,255,0.35); box-shadow: 0 0 30px rgba(111,227,255,0.12), inset 0 0 20px rgba(111,227,255,0.06);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  animation: cardIn 0.35s ease;
+}
+@keyframes cardIn { from { opacity: 0; transform: translateY(-50%) translateX(16px); } }
+.dest-kicker { font-size: 0.65rem; letter-spacing: 0.3em; text-transform: uppercase; color: #ffb347; }
+.dest-card h2 { margin: 6px 0 2px; font-weight: 300; letter-spacing: 0.25em; text-transform: uppercase; font-size: 1.5rem; }
+.dest-type { color: var(--muted); font-size: 0.8rem; margin-bottom: 12px; }
+.dest-card dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 16px; font-size: 0.8rem; }
+.dest-card dt { color: var(--muted); }
+.dest-card dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.dest-actions { display: flex; gap: 8px; }
+.engage-btn {
+  flex: 1; cursor: pointer; padding: 0.7rem 1rem; border-radius: 999px; color: #fff;
+  font: 500 0.8rem var(--font); letter-spacing: 0.25em; text-transform: uppercase;
+  background: linear-gradient(90deg, rgba(255,150,60,0.35), rgba(255,190,90,0.25));
+  border: 1px solid rgba(255,179,71,0.8); box-shadow: 0 0 16px rgba(255,179,71,0.35);
+}
+.engage-btn:hover, .engage-btn:focus-visible { box-shadow: 0 0 26px rgba(255,179,71,0.6); outline: none; }
+.ghost-btn {
+  cursor: pointer; width: 2.6rem; border-radius: 999px; color: var(--text); background: transparent;
+  border: 1px solid rgba(255,255,255,0.2); font-size: 0.9rem;
+}
+@media (max-width: 600px) {
+  .dest-card { top: auto; bottom: max(44px, env(safe-area-inset-bottom)); right: 50%; transform: translateX(50%); animation: none; }
+}
+
+/* toast */
+.toast {
+  position: fixed; z-index: 20; left: 50%; bottom: 64px; transform: translate(-50%, 20px); opacity: 0;
+  padding: 0.7rem 1.2rem; border-radius: 999px; font-size: 0.82rem; letter-spacing: 0.05em;
+  background: rgba(8,14,28,0.85); border: 1px solid rgba(255,179,71,0.5); color: #ffe2b8;
+  transition: opacity 0.3s ease, transform 0.3s ease; pointer-events: none; white-space: nowrap;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+body.can-hover-holo #scene { cursor: pointer; }
+body.grabbing #scene { cursor: grabbing; }

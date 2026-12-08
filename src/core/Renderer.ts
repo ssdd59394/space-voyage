@@ -16,6 +16,7 @@ export class Renderer {
   readonly bloom: UnrealBloomPass;
   readonly quality: Quality;
   private renderPass: RenderPass;
+  private shipPass?: RenderPass;
   private pixelRatio = 1;
 
   constructor(canvas: HTMLCanvasElement, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
@@ -68,6 +69,25 @@ export class Renderer {
 
   setCamera(camera: THREE.Camera) {
     this.renderPass.camera = camera;
+  }
+
+  /**
+   * Second scene drawn over the first after clearing depth (the ship, in its own metre-scale
+   * space). Bloom and tone mapping still apply to both.
+   */
+  addOverlayScene(scene: THREE.Scene, camera: THREE.Camera) {
+    const pass = new RenderPass(scene, camera);
+    pass.clear = false;
+    pass.clearDepth = true;
+    this.composer.insertPass(pass, 1);
+    this.shipPass = pass;
+    this.gl.shadowMap.enabled = true;
+    this.gl.shadowMap.type = THREE.PCFShadowMap;
+    return pass;
+  }
+
+  set overlayEnabled(v: boolean) {
+    if (this.shipPass) this.shipPass.enabled = v;
   }
 
   render(dt: number, overlay?: { scene: THREE.Scene; camera: THREE.Camera }) {

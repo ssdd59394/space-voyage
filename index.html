@@ -29,8 +29,24 @@
     <nav id="hud" class="hidden" aria-label="Controls">
       <button id="btn-overview" class="hud-btn hidden" type="button">← Solar System</button>
       <div id="focus-name" class="focus-name"></div>
-      <div class="hud-hint">Drag to orbit · Scroll / pinch to zoom · Click a planet</div>
+      <button id="btn-view" class="hud-btn view-btn" type="button">Outside view</button>
+      <div id="hud-hint" class="hud-hint"></div>
     </nav>
+
+    <div id="holo-label" class="holo-label hidden" aria-hidden="true"></div>
+
+    <aside id="dest-card" class="dest-card hidden" aria-live="polite">
+      <div class="dest-kicker">Destination</div>
+      <h2 id="dest-name"></h2>
+      <div id="dest-type" class="dest-type"></div>
+      <dl id="dest-facts"></dl>
+      <div class="dest-actions">
+        <button id="dest-engage" class="engage-btn" type="button">Engage warp</button>
+        <button id="dest-clear" class="ghost-btn" type="button" aria-label="Clear destination">✕</button>
+      </div>
+    </aside>
+
+    <div id="toast" class="toast" role="status"></div>
   </body>
   <script type="module" src="/src/main.ts"></script>
 </html>

@@ -5,17 +5,19 @@ import { clamp01, damp, easeInOutCubic } from './core/ease';
 import { Starfield } from './scene/Starfield';
 import { Nebula } from './scene/Nebula';
 import { SolarSystem } from './scene/SolarSystem';
-import { PLANETS } from './scene/planetData';
+import { PLANETS, SUN_RADIUS } from './scene/planetData';
 import type { Planet } from './scene/Planet';
 import { ShootingStars } from './scene/ShootingStars';
 import { LensFlare } from './scene/LensFlare';
-import { SUN_RADIUS } from './scene/planetData';
 import { ProceduralTextures } from './textures/ProceduralTextures';
 import { TextureManager } from './textures/TextureManager';
 import { Labels } from './ui/Labels';
 import { Loading, nextFrame } from './ui/Loading';
+import { Ship } from './ship/Ship';
+import { HEAD } from './ship/ShipModel';
+import { CockpitLook } from './ship/CockpitLook';
 
-type Mode = 'loading' | 'landing' | 'launching' | 'overview' | 'transition' | 'focus';
+type Mode = 'loading' | 'landing' | 'launching' | 'cockpit' | 'overview' | 'transition' | 'focus';
 
 const LANDING_POS = new THREE.Vector3(0, 180, 2500);
 const LANDING_LOOK = new THREE.Vector3();
@@ -28,6 +30,29 @@ function updateLandingLook(camera: THREE.PerspectiveCamera) {
 }
 const OVERVIEW_POS = new THREE.Vector3(0, 300, 720);
 const OVERVIEW_LOOK = new THREE.Vector3(0, 0, 0);
+/** Where the ship is parked, and where its nose points. */
+const SHIP_POS = new THREE.Vector3(70, 34, 330);
+const SHIP_AIM = new THREE.Vector3(-70, -10, 0);
+const HEAD_PITCH = -0.2;
+
+/** World orbit radius -> real AU, interpolated between planets. */
+function worldToAU(r: number) {
+  const pts: [number, number][] = [[0, 0], ...PLANETS.map((p) => [p.orbit, p.facts.distanceAU] as [number, number])];
+  for (let i = 1; i < pts.length; i++) {
+    if (r <= pts[i][0]) {
+      const [r0, a0] = pts[i - 1], [r1, a1] = pts[i];
+      return a0 + ((r - r0) / (r1 - r0)) * (a1 - a0);
+    }
+  }
+  const [rl, al] = pts[pts.length - 1];
+  return al * (r / rl);
+}
+function auVector(world: THREE.Vector3) {
+  const r = world.length();
+  return r > 0 ? world.clone().multiplyScalar(worldToAU(r) / r) : new THREE.Vector3();
+}
+
+const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: n < 10 ? 2 : 0 });
 
 async function main() {
   const loading = new Loading();
@@ -57,10 +82,9 @@ async function main() {
     'stars_milky_way', 'sun', 'mercury', 'venus_atmosphere', 'earth_daymap', 'earth_nightmap', 'earth_clouds',
     'earth_normal', 'earth_specular', 'mars', 'mars_normal', 'jupiter', 'saturn', 'saturn_ring_alpha', 'uranus', 'neptune',
   ];
-  const report = TextureManager.report(expected);
   const missing = expected.filter((n) => !textures.has(n));
   console.info(`[textures] tier ${q.tier}; ${expected.length - missing.length}/${expected.length} found (missing ones are generated procedurally).`);
-  console.table(report);
+  console.table(TextureManager.report(expected));
 
   // Background
   const nebula = new Nebula(procedural, q.isMobile ? 2048 : 4096);
@@ -72,7 +96,7 @@ async function main() {
   textures.load('stars_milky_way', true).then((t) => t && nebula.usePanorama(t));
 
   // Solar system (low-res procedural maps now, high-res lazily on approach)
-  const system = new SolarSystem(q, procedural, textures, (i) => loading.set(0.2 + 0.5 * ((i + 1) / PLANETS.length), `Charting ${PLANETS[i].name}…`));
+  const system = new SolarSystem(q, procedural, textures, (i) => loading.set(0.2 + 0.45 * ((i + 1) / PLANETS.length), `Charting ${PLANETS[i].name}…`));
   scene.add(system.group);
   textures.load('sun', true).then((t) => t && system.sun.setMap(t));
   const meteors = new ShootingStars(4);
@@ -80,10 +104,20 @@ async function main() {
   const flare = new LensFlare(0.55);
   await nextFrame();
 
-  loading.set(0.78, 'Compiling shaders…');
+  // Ship (own scene in metres, rendered as a second pass)
+  loading.set(0.7, 'Pressurising the cockpit…');
+  await nextFrame();
+  const ship = new Ship(gl, q, system.planets, system.sun.light.intensity);
+  ship.place(SHIP_POS, SHIP_AIM);
+  renderer.addOverlayScene(ship.scene, ship.camera);
+  ship.screens.update(0, { target: null, targetDistanceAU: null, time: 0 }, true);
+
+  loading.set(0.8, 'Compiling shaders…');
   await nextFrame();
   try {
     await gl.compileAsync(scene, camera);
+    ship.syncCamera(camera);
+    await gl.compileAsync(ship.scene, ship.camera);
   } catch {
     /* compileAsync is an optimisation only */
   }
@@ -100,40 +134,106 @@ async function main() {
   controls.minDistance = 60;
   controls.maxDistance = 2600;
   controls.target.copy(OVERVIEW_LOOK);
-  // after a few idle seconds the camera drifts slowly around the target
   let lastInput = performance.now();
   for (const ev of ['pointerdown', 'wheel', 'touchstart', 'keydown'] as const) {
     window.addEventListener(ev, () => (lastInput = performance.now()), { passive: true });
   }
+  const look = new CockpitLook(canvas, q.reducedMotion);
 
   // ---------------------------------------------------------------- UI
-  const landing = document.getElementById('landing')!;
-  const launchBtn = document.getElementById('launch') as HTMLButtonElement;
-  const hud = document.getElementById('hud')!;
-  const backBtn = document.getElementById('btn-overview') as HTMLButtonElement;
-  const focusName = document.getElementById('focus-name')!;
-  const labels = new Labels(document.getElementById('labels')!);
+  const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+  const landing = $('landing');
+  const launchBtn = $<HTMLButtonElement>('launch');
+  const hud = $('hud');
+  const backBtn = $<HTMLButtonElement>('btn-overview');
+  const viewBtn = $<HTMLButtonElement>('btn-view');
+  const hint = $('hud-hint');
+  const focusName = $('focus-name');
+  const holoLabel = $('holo-label');
+  const card = $('dest-card');
+  const toastEl = $('toast');
+  const labels = new Labels($('labels'));
   labels.add('Sun', () => system.sun.group.position, 20);
   system.planets.forEach((p) => labels.add(p.def.name, () => p.worldPos, p.def.radius, () => focusPlanet(p)));
   labels.occluders = [{ c: system.sun.group.position, r: SUN_RADIUS }, ...system.planets.map((p) => ({ c: p.worldPos, r: p.def.radius }))];
 
+  let toastTimer = 0;
+  function toast(msg: string) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 2600);
+  }
+
   let mode: Mode = 'landing';
   let focused: Planet | null = null;
+  let destination: Planet | null = null;
   const pointer = new THREE.Vector2();
   const pointerSmooth = new THREE.Vector2();
   window.addEventListener('pointermove', (e) => {
     pointer.set((e.clientX / innerWidth) * 2 - 1, -((e.clientY / innerHeight) * 2 - 1));
   });
 
+  function setMode(m: Mode) {
+    mode = m;
+    const inCockpit = m === 'cockpit';
+    look.enabled = inCockpit;
+    labels.visible = m === 'overview' || m === 'focus';
+    viewBtn.textContent = inCockpit ? 'Outside view' : 'Cockpit';
+    viewBtn.classList.toggle('hidden', !(m === 'cockpit' || m === 'overview' || m === 'focus'));
+    backBtn.classList.toggle('hidden', m !== 'focus');
+    if (m !== 'focus') focusName.textContent = '';
+    card.classList.toggle('hidden', !(inCockpit && destination));
+    hint.textContent = inCockpit
+      ? 'Drag to look around · Tap a planet on the holo-map to set a course'
+      : m === 'overview' || m === 'focus'
+        ? 'Drag to orbit · Scroll / pinch to zoom · Click a planet'
+        : '';
+    if (!inCockpit) holoLabel.classList.add('hidden');
+  }
+
+  // ---------------------------------------------------------------- destination card
+  function selectDestination(p: Planet | null) {
+    destination = p;
+    ship.holo.selectedIndex = p ? system.planets.indexOf(p) : -1;
+    if (!p) {
+      card.classList.add('hidden');
+      return;
+    }
+    const f = p.def.facts;
+    $('dest-name').textContent = p.def.name;
+    $('dest-type').textContent = f.type;
+    const day = Math.abs(f.dayHours) >= 48 ? `${fmt(Math.abs(f.dayHours) / 24)} Earth days` : `${fmt(Math.abs(f.dayHours))} h`;
+    const rows: [string, string][] = [
+      ['Diameter', `${fmt(f.diameterKm)} km`],
+      ['From the Sun', `${fmt(f.distanceAU)} AU`],
+      ['Day', `${day}${f.dayHours < 0 ? ' (retrograde)' : ''}`],
+      ['Year', f.yearDays >= 1000 ? `${fmt(f.yearDays / 365.25)} Earth years` : `${fmt(f.yearDays)} days`],
+      ['Moons', String(f.moons)],
+    ];
+    $('dest-facts').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+    card.classList.toggle('hidden', mode !== 'cockpit');
+  }
+  $('dest-clear').addEventListener('click', () => selectDestination(null));
+  $('dest-engage').addEventListener('click', () => {
+    if (destination) toast(`Course locked on ${destination.def.name}. Warp drive comes online in stage 3.`);
+  });
+
   // ---------------------------------------------------------------- launch flight
+  // Phase A: deep space -> behind the parked ship. Phase B: swoop over the hull, through the canopy, into the seat.
   const flight = {
+    phase: 'A' as 'A' | 'B',
     t: 0,
-    duration: q.reducedMotion ? 1.6 : 6.0,
-    curve: new THREE.CatmullRomCurve3([
-      LANDING_POS.clone(),
-      new THREE.Vector3(-260, 300, 1750),
-      new THREE.Vector3(-160, 330, 1150),
-      OVERVIEW_POS.clone(),
+    durA: q.reducedMotion ? 1.4 : 5.2,
+    durB: q.reducedMotion ? 1.2 : 3.8,
+    curveA: new THREE.CatmullRomCurve3(),
+    curveB: new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 55, 260),
+      new THREE.Vector3(0, 16, 60),
+      new THREE.Vector3(0, 5.2, 9),
+      new THREE.Vector3(0, 3.0, 0.2),
+      new THREE.Vector3(0, 2.4, -2.2),
+      HEAD.clone(),
     ]),
     lookFrom: new THREE.Vector3(),
   };
@@ -141,8 +241,16 @@ async function main() {
   launchBtn.addEventListener('click', () => {
     if (mode !== 'landing') return;
     mode = 'launching';
+    flight.phase = 'A';
     flight.t = 0;
     flight.lookFrom.copy(currentLook);
+    const end = ship.toWorld(new THREE.Vector3(0, 55, 260));
+    flight.curveA = new THREE.CatmullRomCurve3([
+      camera.position.clone(),
+      new THREE.Vector3(-260, 300, 1750),
+      new THREE.Vector3(SHIP_POS.x - 60, SHIP_POS.y + 140, SHIP_POS.z + 700),
+      end,
+    ]);
     landing.classList.add('leaving');
     setTimeout(() => landing.classList.add('hidden'), 1200);
   });
@@ -154,24 +262,34 @@ async function main() {
     duration: 2.4,
     fromPos: new THREE.Vector3(),
     fromLook: new THREE.Vector3(),
+    fromQuat: new THREE.Quaternion(),
     toPos: () => new THREE.Vector3(),
     toLook: () => new THREE.Vector3(),
+    toQuat: null as null | (() => THREE.Quaternion),
     done: () => {},
   };
 
-  function startTween(toPos: () => THREE.Vector3, toLook: () => THREE.Vector3, done: () => void, duration = 2.4) {
+  function startTween(
+    toPos: () => THREE.Vector3,
+    toLook: () => THREE.Vector3,
+    done: () => void,
+    duration = 2.4,
+    toQuat: null | (() => THREE.Quaternion) = null,
+  ) {
     tween.t = 0;
     tween.duration = q.reducedMotion ? Math.min(duration, 0.8) : duration;
     tween.fromPos.copy(camera.position);
-    tween.fromLook.copy(controls.target);
+    tween.fromLook.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(camera.position.distanceTo(toLook())));
+    tween.fromQuat.copy(camera.quaternion);
     tween.toPos = toPos;
     tween.toLook = toLook;
+    tween.toQuat = toQuat;
     tween.done = done;
     controls.enabled = false;
-    mode = 'transition';
+    setMode('transition');
   }
 
-  /** A viewpoint offset that shows the planet mostly sun-lit, slightly from above. */
+  /** A viewpoint offset that shows the planet with a visible terminator, slightly from above. */
   function viewOffset(p: Planet) {
     const toSun = p.worldPos.clone().negate().normalize();
     const side = new THREE.Vector3(0, 1, 0).cross(toSun).normalize();
@@ -181,49 +299,118 @@ async function main() {
 
   const lastPlanetPos = new THREE.Vector3();
   function focusPlanet(p: Planet) {
-    if (mode === 'landing' || mode === 'launching' || mode === 'loading') return;
+    if (mode !== 'overview' && mode !== 'focus') return;
     if (focused === p && mode === 'focus') return;
     focused = p;
     p.loadHighRes();
     const offset = viewOffset(p);
-    focusName.textContent = p.def.name;
     startTween(() => p.worldPos.clone().add(offset), () => p.worldPos.clone(), () => {
-      mode = 'focus';
+      setMode('focus');
+      focusName.textContent = p.def.name;
+      controls.target.copy(p.worldPos);
       controls.minDistance = p.def.radius * 1.25;
       controls.maxDistance = p.def.radius * 40;
+      controls.enabled = true;
       lastPlanetPos.copy(p.worldPos);
-      backBtn.classList.remove('hidden');
     });
   }
 
   function toOverview() {
-    if (mode !== 'focus' && mode !== 'transition') return;
+    if (mode !== 'focus') return;
     focused = null;
-    focusName.textContent = '';
-    backBtn.classList.add('hidden');
     startTween(() => OVERVIEW_POS.clone(), () => OVERVIEW_LOOK.clone(), () => {
-      mode = 'overview';
-      controls.minDistance = 60;
+      setMode('overview');
+      controls.target.copy(OVERVIEW_LOOK);
+      controls.minDistance = 0.4;
       controls.maxDistance = 2600;
+      controls.enabled = true;
     }, 2.8);
   }
   backBtn.addEventListener('click', toOverview);
+
+  /** Leave the seat: chase camera behind the ship, free orbit. */
+  function toOutside() {
+    if (mode !== 'cockpit') return;
+    focused = null;
+    holoLabel.classList.add('hidden');
+    startTween(
+      () => ship.toWorld(new THREE.Vector3(16, 9, 30)),
+      () => ship.position.clone(),
+      () => {
+        setMode('overview');
+        controls.target.copy(ship.position);
+        controls.minDistance = 0.4;
+        controls.maxDistance = 2600;
+        controls.enabled = true;
+      },
+      2.2,
+    );
+  }
+
+  /** Back into the seat. */
+  function toCockpit() {
+    if (mode !== 'overview' && mode !== 'focus') return;
+    focused = null;
+    const headPos = new THREE.Vector3(), headQuat = new THREE.Quaternion();
+    startTween(
+      () => (ship.headPose(0, HEAD_PITCH, headPos, headQuat), headPos.clone()),
+      () => ship.toWorld(HEAD.clone().add(new THREE.Vector3(0, -2, -10))),
+      () => {
+        look.reset(0, HEAD_PITCH);
+        setMode('cockpit');
+      },
+      camera.position.distanceTo(ship.position) > 100 ? 3.6 : 2.4,
+      () => (ship.headPose(0, HEAD_PITCH, headPos, headQuat), headQuat.clone()),
+    );
+  }
+  viewBtn.addEventListener('click', () => (mode === 'cockpit' ? toOutside() : toCockpit()));
+
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') toOverview();
+    if (e.key === 'Escape') {
+      if (mode === 'focus') toOverview();
+      else if (mode === 'cockpit' && destination) selectDestination(null);
+    }
+    if ((e.key === 'v' || e.key === 'V') && !e.repeat) viewBtn.click();
   });
 
-  // ---------------------------------------------------------------- picking (screen-space, touch friendly)
+  // ---------------------------------------------------------------- picking
   let downAt = { x: 0, y: 0, t: 0 };
-  canvas.addEventListener('pointerdown', (e) => (downAt = { x: e.clientX, y: e.clientY, t: performance.now() }));
+  canvas.addEventListener('pointerdown', (e) => {
+    downAt = { x: e.clientX, y: e.clientY, t: performance.now() };
+    if (mode === 'cockpit') document.body.classList.add('grabbing');
+  });
+  window.addEventListener('pointerup', () => document.body.classList.remove('grabbing'));
   canvas.addEventListener('pointerup', (e) => {
-    if (mode !== 'overview' && mode !== 'focus') return;
     if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8 || performance.now() - downAt.t > 500) return;
-    const hit = pick(e.clientX, e.clientY);
+    if (mode === 'cockpit') {
+      const i = pickHolo(e.clientX, e.clientY);
+      if (i >= 0) {
+        selectDestination(system.planets[i]);
+        system.planets[i].loadHighRes();
+      }
+      return;
+    }
+    if (mode !== 'overview' && mode !== 'focus') return;
+    const hit = pickPlanet(e.clientX, e.clientY);
     if (hit) focusPlanet(hit);
   });
+  let hoverIndex = -1;
+  canvas.addEventListener('pointermove', (e) => {
+    if (mode !== 'cockpit' || e.pointerType !== 'mouse' || e.buttons) return;
+    hoverIndex = pickHolo(e.clientX, e.clientY);
+    ship.holo.setHover(hoverIndex);
+    document.body.classList.toggle('can-hover-holo', hoverIndex >= 0);
+  });
+
+  const raycaster = new THREE.Raycaster();
+  function pickHolo(x: number, y: number) {
+    raycaster.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), ship.camera);
+    const hits = raycaster.intersectObjects(ship.holo.hitTargets, false);
+    return hits.length ? ship.holo.indexOfHit(hits[0].object) : -1;
+  }
 
   const v = new THREE.Vector3();
-  function pick(x: number, y: number): Planet | null {
+  function pickPlanet(x: number, y: number): Planet | null {
     const pxPerUnit = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     let best: Planet | null = null;
     let bestDist = Infinity;
@@ -234,8 +421,7 @@ async function main() {
       const sy = (-v.y * 0.5 + 0.5) * innerHeight;
       const d = camera.position.distanceTo(p.worldPos);
       const r = Math.max((p.def.radius / d) * pxPerUnit * (p.def.rings ? 2.2 : 1.1), 22);
-      const off = Math.hypot(sx - x, sy - y);
-      if (off < r && d < bestDist) {
+      if (Math.hypot(sx - x, sy - y) < r && d < bestDist) {
         best = p;
         bestDist = d;
       }
@@ -246,7 +432,7 @@ async function main() {
   // ---------------------------------------------------------------- fps (add ?fps to the URL)
   const fpsEl = new URLSearchParams(location.search).has('fps') ? document.createElement('div') : null;
   if (fpsEl) {
-    fpsEl.style.cssText = 'position:fixed;right:8px;top:8px;z-index:99;font:12px monospace;color:#7fd8ff;background:#0008;padding:4px 6px;border-radius:4px';
+    fpsEl.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:99;font:12px monospace;color:#7fd8ff;background:#0008;padding:4px 6px;border-radius:4px';
     document.body.appendChild(fpsEl);
   }
   let fpsFrames = 0, fpsTime = 0;
@@ -255,6 +441,11 @@ async function main() {
   const clock = new THREE.Timer();
   let orbitFade = 0;
   const yearsPerSecond = q.reducedMotion ? 0.0015 : 0.004;
+  const tmpQ = new THREE.Quaternion();
+  const tmpM = new THREE.Matrix4();
+  const headPos = new THREE.Vector3();
+  const headQuat = new THREE.Quaternion();
+  const zero = new THREE.Vector2();
 
   gl.setAnimationLoop(() => {
     clock.update();
@@ -263,6 +454,8 @@ async function main() {
     pointerSmooth.lerp(pointer, damp(3, dt));
 
     system.update(time, dt, yearsPerSecond, renderer.dpr);
+    const destDist = destination ? auVector(destination.worldPos).distanceTo(auVector(ship.position)) : null;
+    ship.update(dt, time, system.sun.group.position, { target: destination?.def.name ?? null, targetDistanceAU: destDist, time }, q.reducedMotion);
 
     // lazy high-res textures when the camera gets close
     for (const p of system.planets) {
@@ -271,65 +464,99 @@ async function main() {
 
     if (mode === 'landing') {
       const drift = q.reducedMotion ? 0 : 1;
-      camera.position.set(
-        LANDING_POS.x + Math.sin(time * 0.07) * 18 * drift,
-        LANDING_POS.y + Math.sin(time * 0.05) * 10 * drift,
-        LANDING_POS.z,
-      );
+      camera.position.set(LANDING_POS.x + Math.sin(time * 0.07) * 18 * drift, LANDING_POS.y + Math.sin(time * 0.05) * 10 * drift, LANDING_POS.z);
       currentLook.copy(LANDING_LOOK).add(new THREE.Vector3(pointerSmooth.x * 120 * drift, pointerSmooth.y * 70 * drift, 0));
       camera.lookAt(currentLook);
     } else if (mode === 'launching') {
-      flight.t += dt / flight.duration;
-      const k = easeInOutCubic(clamp01(flight.t));
-      camera.position.copy(flight.curve.getPoint(k));
-      currentLook.lerpVectors(flight.lookFrom, OVERVIEW_LOOK, easeInOutCubic(clamp01(flight.t * 1.25)));
-      camera.lookAt(currentLook);
-      if (!q.reducedMotion) {
-        const speed = Math.sin(Math.PI * k);
-        camera.fov = 50 + speed * 14;
-        camera.updateProjectionMatrix();
-        stars.uniforms.uStretch.value = speed * 0.6;
+      if (flight.phase === 'A') {
+        flight.t += dt / flight.durA;
+        const k = easeInOutCubic(clamp01(flight.t));
+        camera.position.copy(flight.curveA.getPointAt(Math.min(k, 0.9999))); // getPointAt(1) can overshoot by float error
+        currentLook.lerpVectors(flight.lookFrom, ship.position, easeInOutCubic(clamp01(flight.t * 1.3)));
+        camera.lookAt(currentLook);
+        if (!q.reducedMotion) {
+          const speed = Math.sin(Math.PI * k);
+          camera.fov = 50 + speed * 14;
+          camera.updateProjectionMatrix();
+          stars.uniforms.uStretch.value = speed * 0.6;
+        }
+        if (flight.t >= 1) {
+          flight.phase = 'B';
+          flight.t = 0;
+          camera.fov = 50;
+          camera.updateProjectionMatrix();
+          stars.uniforms.uStretch.value = 0;
+        }
+      } else {
+        flight.t += dt / flight.durB;
+        const k = THREE.MathUtils.smootherstep(clamp01(flight.t), 0, 1);
+        const local = flight.curveB.getPointAt(Math.min(k, 0.9999));
+        ship.toWorld(local, camera.position);
+        // look at the canopy, then settle into the pilot's view
+        const lookTarget = ship.toWorld(new THREE.Vector3(0, 1.6, -6));
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(ship.quaternion);
+        tmpQ.setFromRotationMatrix(tmpM.lookAt(camera.position, lookTarget, up));
+        ship.headPose(0, HEAD_PITCH, headPos, headQuat);
+        camera.quaternion.copy(tmpQ).slerp(headQuat, THREE.MathUtils.smoothstep(k, 0.45, 0.97));
+        if (flight.t >= 1) {
+          look.reset(0, HEAD_PITCH);
+          hud.classList.remove('hidden');
+          setMode('cockpit');
+          toast('Welcome aboard. Drag to look around.');
+        }
       }
-      if (flight.t >= 1) {
-        mode = 'overview';
-        camera.fov = 50;
-        camera.updateProjectionMatrix();
-        stars.uniforms.uStretch.value = 0;
-        controls.target.copy(OVERVIEW_LOOK);
-        controls.enabled = true;
-        hud.classList.remove('hidden');
-        labels.visible = true;
-      }
+    } else if (mode === 'cockpit') {
+      look.update(dt);
+      const breathe = q.reducedMotion ? undefined : new THREE.Vector3(0, Math.sin(time * 1.1) * 0.004, 0);
+      ship.headPose(look.yaw, look.pitch, camera.position, camera.quaternion, breathe);
     } else if (mode === 'transition') {
       tween.t += dt / tween.duration;
       const k = easeInOutCubic(clamp01(tween.t));
       camera.position.lerpVectors(tween.fromPos, tween.toPos(), k);
       controls.target.lerpVectors(tween.fromLook, tween.toLook(), easeInOutCubic(clamp01(tween.t * 1.3)));
-      camera.lookAt(controls.target);
-      if (tween.t >= 1) {
-        controls.enabled = true;
-        tween.done();
-      }
+      tmpQ.setFromRotationMatrix(tmpM.lookAt(camera.position, controls.target, camera.up));
+      // start from the current orientation (no snap), end on the exact target orientation if given
+      camera.quaternion.copy(tween.fromQuat).slerp(tmpQ, THREE.MathUtils.smoothstep(tween.t, 0, 0.35));
+      if (tween.toQuat) camera.quaternion.slerp(tween.toQuat(), THREE.MathUtils.smoothstep(tween.t, 0.6, 1));
+      if (tween.t >= 1) tween.done();
     } else if (mode === 'focus' && focused) {
       // ride along with the planet as it orbits
-      const delta = focused.worldPos.clone().sub(lastPlanetPos);
-      camera.position.add(delta);
+      camera.position.add(focused.worldPos.clone().sub(lastPlanetPos));
       controls.target.copy(focused.worldPos);
       lastPlanetPos.copy(focused.worldPos);
     }
+
     const idle = (performance.now() - lastInput) / 1000;
     controls.autoRotate = !q.reducedMotion && idle > 7 && (mode === 'overview' || mode === 'focus');
     controls.autoRotateSpeed = mode === 'focus' ? 0.35 : 0.2;
-    if (controls.enabled) controls.update(dt);
+    if (controls.enabled && (mode === 'overview' || mode === 'focus')) controls.update(dt);
 
-    // orbit lines fade in after launch, dim while focused on a planet
-    const orbitTarget = mode === 'overview' ? 1 : mode === 'transition' || mode === 'focus' ? (focused ? 0.08 : 1) : 0;
+    // orbit lines: visible from outside, faint from the cockpit, dim while focused
+    const orbitTarget = mode === 'overview' ? 1 : mode === 'cockpit' ? 0.35 : mode === 'focus' ? 0.08 : mode === 'transition' ? 0.5 : 0;
     orbitFade += (orbitTarget - orbitFade) * damp(2, dt);
     system.setOrbitOpacity(orbitFade * 0.22);
 
-    stars.update(camera, time, mode === 'landing' ? pointerSmooth : new THREE.Vector2(), renderer.dpr);
+    stars.update(camera, time, mode === 'landing' ? pointerSmooth : zero, renderer.dpr);
     nebula.update(camera);
     labels.update(camera, (i) => mode === 'focus' && i > 0 && system.planets[i - 1] === focused);
+
+    // ship pass: only when the ship can matter on screen
+    ship.syncCamera(camera);
+    renderer.overlayEnabled = mode === 'cockpit' || mode === 'launching' || ship.distanceTo(camera.position) < 120;
+
+    // holo label (hovered planet, else the destination)
+    if (mode === 'cockpit') {
+      const li = hoverIndex >= 0 ? hoverIndex : ship.holo.selectedIndex;
+      if (li >= 0) {
+        const a = ship.holo.anchor(li).project(ship.camera);
+        if (a.z < 1) {
+          holoLabel.textContent = system.planets[li].def.name;
+          holoLabel.classList.remove('hidden');
+          holoLabel.classList.toggle('selected', li === ship.holo.selectedIndex);
+          holoLabel.style.transform = `translate(-50%, -100%) translate(${((a.x * 0.5 + 0.5) * innerWidth).toFixed(1)}px, ${((-a.y * 0.5 + 0.5) * innerHeight - 14).toFixed(1)}px)`;
+        } else holoLabel.classList.add('hidden');
+      } else holoLabel.classList.add('hidden');
+    }
 
     meteors.update(dt, camera, !q.reducedMotion && mode !== 'transition');
     const occluders = system.planets.map((p) => ({ c: p.worldPos, r: p.def.radius }));
@@ -353,10 +580,11 @@ async function main() {
   loading.done();
   landing.classList.remove('hidden');
   launchBtn.focus({ preventScroll: true });
-  mode = 'landing';
+  setMode('landing');
+  hud.classList.add('hidden');
 
   // expose for debugging in the console
-  Object.assign(window, { __space: { scene, camera, controls, system, renderer, missing } });
+  Object.assign(window, { __space: { scene, camera, controls, system, ship, renderer, missing, look } });
 }
 
 main().catch((err) => {

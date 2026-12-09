@@ -48,6 +48,7 @@ export class Renderer {
     });
     this.quality = detectQuality(this.gl.capabilities.maxTextureSize);
     this.gl.outputColorSpace = THREE.SRGBColorSpace;
+    this.gl.localClippingEnabled = true;
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
     this.gl.toneMappingExposure = 1.0;
 

@@ -32,7 +32,7 @@ uniform float uActivity;
 varying vec2 vUv;
 void main(){
   float r = length(vUv * 2.0 - 1.0);
-  float g = exp(-r * 6.0) * 2.5 + exp(-r * 2.2) * 0.25;
+  float g = (exp(-r * 6.0) * 2.5 + exp(-r * 2.2) * 0.25) * (1.0 - smoothstep(0.55, 1.0, r)); // reaches 0 at the quad edge
   gl_FragColor = vec4(vec3(0.75, 0.9, 1.0) * g * uActivity, 1.0);
 }`;
 const BILLBOARD_VERT = /* glsl */ `

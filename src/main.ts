@@ -18,6 +18,9 @@ import { HEAD } from './ship/ShipModel';
 import { CockpitLook } from './ship/CockpitLook';
 import { Travel } from './travel/Travel';
 import { WarpEffect } from './travel/WarpEffect';
+import { Cutaway } from './explore/Cutaway';
+import { LayerLabels } from './ui/LayerLabels';
+import { PLANET_INFO } from './scene/planetInfo';
 
 type Mode = 'loading' | 'landing' | 'launching' | 'cockpit' | 'overview' | 'transition' | 'focus';
 
@@ -116,6 +119,8 @@ async function main() {
   const warpFx = new WarpEffect(q.isMobile ? 500 : 1200);
   scene.add(warpFx.group);
   const travel = new Travel(ship, q.reducedMotion);
+  const cutaway = new Cutaway(q.reducedMotion);
+  scene.add(cutaway.group);
 
   loading.set(0.8, 'Compiling shaders…');
   await nextFrame();
@@ -160,6 +165,11 @@ async function main() {
   const travelHud = $('travel-hud');
   const skipBtn = $<HTMLButtonElement>('skip');
   const flashEl = $('flash');
+  const infoPanel = $('info-panel');
+  const infoToggle = $<HTMLButtonElement>('info-toggle');
+  const insideBtn = $<HTMLButtonElement>('btn-inside');
+  const layerLabels = new LayerLabels($('layers'));
+  const narrow = () => innerWidth < 640;
   const labels = new Labels($('labels'));
   labels.add('Sun', () => system.sun.group.position, 20);
   system.planets.forEach((p) => labels.add(p.def.name, () => p.worldPos, p.def.radius, () => focusPlanet(p)));
@@ -203,17 +213,99 @@ async function main() {
     card.classList.toggle('hidden', moving || !(inCockpit && destination) || (travel.phase === 'orbit' && travel.target === destination));
     travelHud.classList.toggle('hidden', !moving);
     skipBtn.classList.toggle('hidden', !moving);
+    if (m !== 'focus' && cutaway.planet) closeInside(true);
+    refreshInfo(m);
     hint.textContent = moving
       ? 'Drag to look around · Skip to arrive now'
       : inCockpit
       ? 'Drag to look around · Tap a planet on the holo-map to set a course'
-      : m === 'overview' || m === 'focus'
+      : m === 'focus'
+        ? 'Drag to rotate · Scroll / pinch to zoom'
+      : m === 'overview'
         ? 'Drag to orbit · Scroll / pinch to zoom · Click a planet'
         : '';
     if (!inCockpit) holoLabel.classList.add('hidden');
   }
 
   // ---------------------------------------------------------------- destination card
+  function factRows(p: Planet): [string, string][] {
+    const f = p.def.facts;
+    const day = Math.abs(f.dayHours) >= 48 ? `${fmt(Math.abs(f.dayHours) / 24)} Earth days` : `${fmt(Math.abs(f.dayHours))} h`;
+    return [
+      ['Diameter', `${fmt(f.diameterKm)} km`],
+      ['From the Sun', `${fmt(f.distanceAU)} AU`],
+      ['Day', `${day}${f.dayHours < 0 ? ' (retrograde)' : ''}`],
+      ['Year', f.yearDays >= 1000 ? `${fmt(f.yearDays / 365.25)} Earth years` : `${fmt(f.yearDays)} days`],
+      ['Moons', String(f.moons)],
+    ];
+  }
+  const dl = (rows: [string, string][]) => rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+
+  // ---------------------------------------------------------------- planet info panel + cutaway
+  /** The planet we are "at": focused from outside, or orbiting in the cockpit. */
+  function infoPlanet(m = mode): Planet | null {
+    if (m === 'focus') return focused;
+    if (m === 'cockpit' && travel.phase === 'orbit') return travel.target;
+    return null;
+  }
+  let infoShown: Planet | null = null;
+  let infoMode: Mode | null = null;
+  function setCollapsed(c: boolean) {
+    infoPanel.classList.toggle('collapsed', c);
+    infoToggle.textContent = c ? '+' : '–';
+    infoToggle.setAttribute('aria-expanded', String(!c));
+  }
+  function refreshInfo(m = mode) {
+    const p = infoPlanet(m);
+    infoPanel.classList.toggle('hidden', !p);
+    if (!p) {
+      infoShown = null;
+      return;
+    }
+    if (p !== infoShown) {
+      const info = PLANET_INFO[p.def.id];
+      $('info-type').textContent = p.def.facts.type;
+      $('info-name').textContent = p.def.name;
+      $('info-summary').textContent = info.summary;
+      const rows = factRows(p);
+      rows.splice(1, 0, ['Gravity', info.gravity], ['Temperature', info.temperature]);
+      $('info-facts').innerHTML = dl(rows);
+      $('info-did').textContent = info.fact;
+      infoShown = p;
+    }
+    if (m !== infoMode) setCollapsed(m === 'cockpit' || narrow());
+    infoMode = m;
+    const open = cutaway.planet === p && cutaway.active;
+    insideBtn.textContent = open ? 'Close cutaway' : 'Explore inside';
+    insideBtn.classList.toggle('active', open);
+  }
+  infoToggle.addEventListener('click', () => setCollapsed(!infoPanel.classList.contains('collapsed')));
+
+  let pushOut = 0;
+  function openInside(p: Planet) {
+    const layers = PLANET_INFO[p.def.id].layers;
+    cutaway.open(p, layers, camera.position);
+    layerLabels.show(layers);
+    controls.minDistance = p.def.radius * 2.2;
+    pushOut = 1.8;
+    if (narrow()) setCollapsed(true);
+    refreshInfo();
+  }
+  function closeInside(immediate = false) {
+    const p = cutaway.planet;
+    cutaway.close(immediate);
+    if (immediate) layerLabels.hide();
+    if (p) controls.minDistance = p.def.radius * 1.25;
+    refreshInfo();
+  }
+  insideBtn.addEventListener('click', () => {
+    const p = infoPlanet();
+    if (!p) return;
+    if (cutaway.planet === p && cutaway.active) closeInside();
+    else if (mode === 'cockpit') toOutside(() => openInside(p));
+    else if (mode === 'focus') openInside(p);
+  });
+
   function selectDestination(p: Planet | null) {
     destination = p;
     ship.holo.selectedIndex = p ? system.planets.indexOf(p) : -1;
@@ -221,18 +313,9 @@ async function main() {
       card.classList.add('hidden');
       return;
     }
-    const f = p.def.facts;
     $('dest-name').textContent = p.def.name;
-    $('dest-type').textContent = f.type;
-    const day = Math.abs(f.dayHours) >= 48 ? `${fmt(Math.abs(f.dayHours) / 24)} Earth days` : `${fmt(Math.abs(f.dayHours))} h`;
-    const rows: [string, string][] = [
-      ['Diameter', `${fmt(f.diameterKm)} km`],
-      ['From the Sun', `${fmt(f.distanceAU)} AU`],
-      ['Day', `${day}${f.dayHours < 0 ? ' (retrograde)' : ''}`],
-      ['Year', f.yearDays >= 1000 ? `${fmt(f.yearDays / 365.25)} Earth years` : `${fmt(f.yearDays)} days`],
-      ['Moons', String(f.moons)],
-    ];
-    $('dest-facts').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+    $('dest-type').textContent = p.def.facts.type;
+    $('dest-facts').innerHTML = dl(factRows(p));
     card.classList.toggle('hidden', mode !== 'cockpit');
   }
   $('dest-clear').addEventListener('click', () => selectDestination(null));
@@ -356,15 +439,18 @@ async function main() {
     followShip = false;
     p.loadHighRes();
     const offset = viewOffset(p);
-    startTween(() => p.worldPos.clone().add(offset), () => p.worldPos.clone(), () => {
-      setMode('focus');
-      focusName.textContent = p.def.name;
-      controls.target.copy(p.worldPos);
-      controls.minDistance = p.def.radius * 1.25;
-      controls.maxDistance = p.def.radius * 40;
-      controls.enabled = true;
-      lastPlanetPos.copy(p.worldPos);
-    });
+    startTween(() => p.worldPos.clone().add(offset), () => p.worldPos.clone(), () => enterFocus(p));
+  }
+
+  function enterFocus(p: Planet) {
+    focused = p;
+    followShip = false;
+    setMode('focus');
+    controls.target.copy(p.worldPos);
+    controls.minDistance = p.def.radius * 1.25;
+    controls.maxDistance = p.def.radius * 40;
+    controls.enabled = true;
+    lastPlanetPos.copy(p.worldPos);
   }
 
   function toOverview() {
@@ -381,11 +467,31 @@ async function main() {
   }
   backBtn.addEventListener('click', toOverview);
 
-  /** Leave the seat: chase camera behind the ship, free orbit. */
-  function toOutside() {
+  /**
+   * Leave the seat. In orbit: a view over the ship's shoulder that orbits the planet.
+   * Elsewhere: chase camera behind the ship, free orbit.
+   */
+  function toOutside(then?: () => void) {
     if (mode !== 'cockpit') return;
     focused = null;
     holoLabel.classList.add('hidden');
+    const p = travel.phase === 'orbit' ? travel.target : null;
+    if (p) {
+      p.loadHighRes();
+      startTween(
+        () => {
+          const out = ship.position.clone().sub(p.worldPos).normalize();
+          return ship.position.clone().addScaledVector(out, p.def.radius * 1.4).add(new THREE.Vector3(0, p.def.radius * 0.55, 0));
+        },
+        () => p.worldPos.clone(),
+        () => {
+          enterFocus(p);
+          then?.();
+        },
+        2.4,
+      );
+      return;
+    }
     startTween(
       () => ship.toWorld(new THREE.Vector3(16, 9, 30)),
       () => ship.position.clone(),
@@ -419,10 +525,12 @@ async function main() {
     );
   }
   viewBtn.addEventListener('click', () => (mode === 'cockpit' ? toOutside() : toCockpit()));
+  window.addEventListener('resize', () => refreshInfo());
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (travel.travelling) skipTravel();
+      else if (mode === 'focus' && cutaway.active) closeInside();
       else if (mode === 'focus') toOverview();
       else if (mode === 'cockpit' && destination) selectDestination(null);
     }
@@ -503,6 +611,7 @@ async function main() {
   const headPos = new THREE.Vector3();
   const headQuat = new THREE.Quaternion();
   const zero = new THREE.Vector2();
+  const layerAnchors: THREE.Vector3[] = [];
 
   gl.setAnimationLoop(() => {
     clock.update();
@@ -512,6 +621,7 @@ async function main() {
 
     system.update(time, dt, yearsPerSecond, renderer.dpr);
     travel.update(dt);
+    cutaway.update(dt, time, system.sun.group.position);
     ship.setEngines(travel.spool, travel.warp, time);
     const destDist = destination ? auVector(destination.worldPos).distanceTo(auVector(ship.position)) : null;
     const status =
@@ -603,6 +713,16 @@ async function main() {
       camera.position.add(focused.worldPos.clone().sub(lastPlanetPos));
       controls.target.copy(focused.worldPos);
       lastPlanetPos.copy(focused.worldPos);
+      // back off a little when the planet opens, so the whole cut is in view
+      if (pushOut > 0 && cutaway.planet === focused) {
+        pushOut -= dt;
+        const off = camera.position.clone().sub(focused.worldPos);
+        // fit the planet to ~70% of the height and ~62% of the width (portrait phones need more distance)
+        const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+        const want = focused.def.radius / Math.min(0.7 * tanV, 0.62 * tanV * camera.aspect);
+        const d = off.length();
+        if (d < want) camera.position.copy(focused.worldPos).addScaledVector(off.normalize(), d + (want - d) * damp(2.5, dt));
+      }
     } else if (mode === 'overview' && followShip) {
       // ride along with the ship (it moves while in orbit)
       const d = ship.position.clone().sub(lastShipPos);
@@ -635,6 +755,9 @@ async function main() {
     stars.update(camera, time, mode === 'landing' ? pointerSmooth : zero, renderer.dpr);
     nebula.update(camera);
     labels.update(camera, (i) => mode === 'focus' && i > 0 && system.planets[i - 1] === focused);
+    if (cutaway.planet) {
+      layerLabels.update(camera, cutaway.anchors(camera.position, layerAnchors), mode === 'focus' ? THREE.MathUtils.smoothstep(cutaway.amount, 0.55, 1) : 0);
+    }
 
     // ship pass: only when the ship can matter on screen
     ship.syncCamera(camera);
@@ -680,7 +803,7 @@ async function main() {
   hud.classList.add('hidden');
 
   // expose for debugging in the console
-  Object.assign(window, { __space: { scene, camera, controls, system, ship, renderer, missing, look, travel, warpFx, mode: () => mode } });
+  Object.assign(window, { __space: { scene, camera, controls, system, ship, renderer, missing, look, travel, warpFx, cutaway, mode: () => mode } });
 }
 
 main().catch((err) => {

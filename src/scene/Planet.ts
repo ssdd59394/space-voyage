@@ -125,6 +125,7 @@ export class Planet {
   private ringUniforms?: Uniforms;
   private atmoUniforms?: Uniforms;
   private auroraUniforms?: Uniforms;
+  private aurora?: THREE.Object3D;
   readonly worldPos = new THREE.Vector3();
 
   constructor(
@@ -189,6 +190,7 @@ export class Planet {
     if (au) {
       const a = makeAurora(def.radius * 1.018, this.uniforms.uSunPos, au[0], au[1], au[2], au[3]);
       this.auroraUniforms = a.uniforms;
+      this.aurora = a.mesh;
       this.tiltGroup.add(a.mesh);
     }
 
@@ -465,6 +467,19 @@ uniform vec3 uPlanetCenter;`,
   }
 
   /** @param years simulated years elapsed this frame; @param dt real seconds. */
+  /**
+   * Cut the planet open with world-space clipping planes (null = whole again).
+   * Clouds, atmosphere, aurora and rings are hidden while it is open.
+   */
+  setCutaway(planes: THREE.Plane[] | null) {
+    const m = this.mesh.material;
+    m.clippingPlanes = planes;
+    m.clipIntersection = true;
+    m.clipShadows = true;
+    const show = !planes;
+    for (const o of [this.clouds, this.atmosphere, this.rings, this.aurora]) if (o) o.visible = show;
+  }
+
   update(years: number, dt: number) {
     const d = this.def;
     this.orbitAngle += (years / d.periodYears) * Math.PI * 2;

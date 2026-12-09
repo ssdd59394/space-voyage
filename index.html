@@ -46,6 +46,23 @@
       </div>
     </aside>
 
+    <aside id="info-panel" class="info-panel hidden" aria-label="Planet information">
+      <div class="info-head">
+        <div>
+          <div class="dest-kicker" id="info-type"></div>
+          <h2 id="info-name"></h2>
+        </div>
+        <button id="info-toggle" class="ghost-btn" type="button" aria-expanded="true" aria-label="Show or hide details">–</button>
+      </div>
+      <div class="info-body">
+        <p id="info-summary"></p>
+        <dl id="info-facts"></dl>
+        <div class="info-fact"><span>Did you know?</span><p id="info-did"></p></div>
+      </div>
+      <button id="btn-inside" class="engage-btn inside-btn" type="button">Explore inside</button>
+    </aside>
+    <div id="layers"></div>
+
     <div id="travel-hud" class="travel-hud hidden" aria-live="polite">
       <div class="travel-kicker" id="travel-status">Spooling warp drive</div>
       <div class="travel-dest" id="travel-dest"></div>

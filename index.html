@@ -71,9 +71,28 @@
         <dl id="info-facts"></dl>
         <div class="info-fact"><span>Did you know?</span><p id="info-did"></p></div>
       </div>
-      <button id="btn-inside" class="engage-btn inside-btn" type="button">Explore inside</button>
+      <div class="info-actions">
+        <button id="btn-dive" class="engage-btn" type="button">Dive to the core</button>
+        <button id="btn-inside" class="second-btn inside-btn" type="button">Cutaway view</button>
+      </div>
     </aside>
     <div id="layers"></div>
+
+    <div id="dive-hud" class="dive-hud hidden" aria-live="polite">
+      <div class="dive-kicker" id="dive-planet"></div>
+      <h2 id="dive-layer"></h2>
+      <p id="dive-detail"></p>
+      <dl class="dive-gauges">
+        <dt>Depth</dt><dd id="dive-depth"></dd>
+        <dt>Temperature</dt><dd id="dive-temp"></dd>
+        <dt>Pressure</dt><dd id="dive-pressure"></dd>
+      </dl>
+    </div>
+    <div id="dive-meter" class="dive-meter hidden" aria-hidden="true"><div id="dive-segs"></div><div id="dive-marker"></div></div>
+    <div id="dive-actions" class="dive-actions hidden">
+      <button id="dive-skip" class="skip-btn" type="button">Skip to core ›</button>
+      <button id="dive-return" class="skip-btn" type="button">Return to orbit</button>
+    </div>
 
     <div id="travel-hud" class="travel-hud hidden" aria-live="polite">
       <div class="travel-kicker" id="travel-status">Spooling warp drive</div>

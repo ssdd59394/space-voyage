@@ -114,3 +114,75 @@ export const PLANET_INFO: Record<PlanetId, PlanetInfo> = {
     ],
   },
 };
+
+/** How a layer looks from the inside. */
+export type DiveKind = 'rock' | 'molten' | 'core' | 'gas' | 'metallic' | 'ice';
+
+export interface DiveLayer {
+  kind: DiveKind;
+  /** Depth below the surface (cloud tops for giants), km: [top, bottom]. */
+  depthKm: [number, number];
+  /** Approximate temperature, °C: [top, bottom]. */
+  tempC: [number, number];
+  /** Approximate pressure, GPa (1 GPa ≈ 9,870 atmospheres): [top, bottom]. */
+  gpa: [number, number];
+}
+
+/** Rough textbook values; giant-planet interiors are model estimates. Same order as PLANET_INFO layers. */
+export const DIVE_DATA: Record<PlanetId, DiveLayer[]> = {
+  mercury: [
+    { kind: 'rock', depthKm: [0, 35], tempC: [170, 450], gpa: [0, 0.4] },
+    { kind: 'rock', depthKm: [35, 420], tempC: [450, 1600], gpa: [0.4, 5] },
+    { kind: 'molten', depthKm: [420, 1440], tempC: [1600, 1950], gpa: [5, 30] },
+    { kind: 'core', depthKm: [1440, 2440], tempC: [1950, 2100], gpa: [30, 40] },
+  ],
+  venus: [
+    { kind: 'rock', depthKm: [0, 40], tempC: [464, 750], gpa: [0.009, 1.2] },
+    { kind: 'rock', depthKm: [40, 3050], tempC: [750, 3900], gpa: [1.2, 130] },
+    { kind: 'molten', depthKm: [3050, 6052], tempC: [3900, 4900], gpa: [130, 290] },
+  ],
+  earth: [
+    { kind: 'rock', depthKm: [0, 35], tempC: [15, 500], gpa: [0.0001, 1] },
+    { kind: 'rock', depthKm: [35, 660], tempC: [500, 1900], gpa: [1, 24] },
+    { kind: 'rock', depthKm: [660, 2890], tempC: [1900, 3700], gpa: [24, 136] },
+    { kind: 'molten', depthKm: [2890, 5150], tempC: [3700, 5000], gpa: [136, 330] },
+    { kind: 'core', depthKm: [5150, 6371], tempC: [5000, 5400], gpa: [330, 360] },
+  ],
+  mars: [
+    { kind: 'rock', depthKm: [0, 50], tempC: [-63, 300], gpa: [0.0000006, 0.6] },
+    { kind: 'rock', depthKm: [50, 1560], tempC: [300, 1800], gpa: [0.6, 19] },
+    { kind: 'molten', depthKm: [1560, 3390], tempC: [1800, 2100], gpa: [19, 40] },
+  ],
+  jupiter: [
+    { kind: 'gas', depthKm: [0, 1000], tempC: [-110, 1700], gpa: [0.0001, 1] },
+    { kind: 'gas', depthKm: [1000, 14000], tempC: [1700, 8000], gpa: [1, 200] },
+    { kind: 'metallic', depthKm: [14000, 48000], tempC: [8000, 18000], gpa: [200, 4000] },
+    { kind: 'core', depthKm: [48000, 69911], tempC: [18000, 20000], gpa: [4000, 4500] },
+  ],
+  saturn: [
+    { kind: 'gas', depthKm: [0, 1000], tempC: [-140, 1000], gpa: [0.0001, 1] },
+    { kind: 'gas', depthKm: [1000, 23000], tempC: [1000, 6000], gpa: [1, 200] },
+    { kind: 'metallic', depthKm: [23000, 42000], tempC: [6000, 11000], gpa: [200, 1000] },
+    { kind: 'core', depthKm: [42000, 58232], tempC: [11000, 11700], gpa: [1000, 1500] },
+  ],
+  uranus: [
+    { kind: 'gas', depthKm: [0, 5000], tempC: [-195, 2000], gpa: [0.0001, 10] },
+    { kind: 'ice', depthKm: [5000, 19800], tempC: [2000, 5000], gpa: [10, 600] },
+    { kind: 'core', depthKm: [19800, 25362], tempC: [5000, 5300], gpa: [600, 800] },
+  ],
+  neptune: [
+    { kind: 'gas', depthKm: [0, 3700], tempC: [-200, 2000], gpa: [0.0001, 10] },
+    { kind: 'ice', depthKm: [3700, 18500], tempC: [2000, 5000], gpa: [10, 700] },
+    { kind: 'core', depthKm: [18500, 24622], tempC: [5000, 5100], gpa: [700, 800] },
+  ],
+};
+
+/** One short line shown while passing through each kind of layer. */
+export const DIVE_LINES: Record<DiveKind, string> = {
+  rock: 'Solid rock, slowly creeping over millions of years. The cracks glow with heat from below.',
+  molten: 'It flows like water, yet it is heavier than any metal you could hold on the surface.',
+  core: 'Crushed so hard that even at these temperatures it stays solid or nearly so.',
+  gas: 'No ground anywhere: the gas just grows thicker, hotter and darker as you sink.',
+  metallic: 'Electric currents race through this strange sea; they power the giant’s magnetic field.',
+  ice: 'Not ice at all, but scalding and crushed. Carbon may be squeezed into diamonds that rain down.',
+};

@@ -308,3 +308,44 @@ body.touch.flying .info-panel { top: calc(max(16px, env(safe-area-inset-top)) + 
 }
 body.touch .combat-hud { width: 156px; font-size: 0.6rem; letter-spacing: 0.12em; }
 body.touch .ch-row b { white-space: nowrap; }
+
+/* dive */
+.info-actions { display: grid; gap: 8px; }
+.second-btn {
+  font: inherit; font-size: 0.78rem; letter-spacing: 0.22em; text-transform: uppercase; color: #cfe6f5; cursor: pointer;
+  padding: 10px 14px; border-radius: 999px; border: 1px solid rgba(127,216,255,0.35); background: rgba(10,30,48,0.5);
+}
+.second-btn:hover, .second-btn:focus-visible { border-color: #7fd8ff; outline: none; }
+.second-btn.active { border-color: #ffb347; color: #ffe0b0; background: rgba(255,179,71,0.14); }
+.dive-hud {
+  position: fixed; z-index: 9; left: max(18px, env(safe-area-inset-left)); top: max(18px, env(safe-area-inset-top)); width: min(340px, calc(100vw - 110px));
+  padding: 16px 18px; border-radius: 12px; background: rgba(6,8,14,0.55); border: 1px solid rgba(255,255,255,0.14);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #f2f6fa; pointer-events: none;
+}
+.dive-kicker { font-size: 0.62rem; letter-spacing: 0.32em; text-transform: uppercase; color: #ffb347; }
+.dive-hud h2 { margin: 6px 0 4px; font-weight: 300; font-size: 1.5rem; letter-spacing: 0.18em; text-transform: uppercase; }
+.dive-hud h2.pop { animation: layerPop 0.9s ease-out; }
+@keyframes layerPop { from { opacity: 0; transform: translateY(8px); letter-spacing: 0.4em; } }
+.dive-hud p { margin: 4px 0 12px; font-size: 0.8rem; line-height: 1.45; color: #c9d4de; }
+.dive-gauges { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; margin: 0; font-size: 0.8rem; }
+.dive-gauges dt { color: #9aa8b5; }
+.dive-gauges dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; color: #fff; }
+.dive-meter {
+  position: fixed; z-index: 9; right: max(22px, env(safe-area-inset-right)); top: 50%; transform: translateY(-50%);
+  width: 10px; height: min(60vh, 420px); border-radius: 5px; overflow: visible; pointer-events: none;
+}
+#dive-segs { position: absolute; inset: 0; border-radius: 5px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 0 12px rgba(0,0,0,0.6); }
+#dive-segs div { flex: 1; opacity: 0.85; }
+#dive-marker {
+  position: absolute; left: 50%; top: 0; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
+  border: 2px solid #fff; box-shadow: 0 0 12px #fff; background: rgba(255,255,255,0.2);
+}
+.dive-actions { position: fixed; z-index: 10; right: max(16px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom)); display: flex; gap: 10px; }
+.dive-actions .skip-btn { position: static; }
+@media (max-width: 640px) {
+  .dive-hud { padding: 12px 14px; }
+  .dive-hud h2 { font-size: 1.1rem; }
+  .dive-hud p { font-size: 0.72rem; }
+  .dive-meter { height: 40vh; right: 14px; }
+  .dive-actions { left: 16px; right: 16px; justify-content: space-between; }
+}

@@ -25,6 +25,8 @@ function lookQuat(from: THREE.Vector3, to: THREE.Vector3, out: THREE.Quaternion,
  */
 export class Travel {
   phase: TravelPhase = 'idle';
+  /** While true the ship's pose is left alone (a dive into the planet is running). */
+  suspended = false;
   /** Destination while travelling; the orbited planet afterwards. */
   target: Planet | null = null;
   /** Outputs for effects. */
@@ -200,6 +202,10 @@ export class Travel {
   }
 
   update(dt: number) {
+    if (this.suspended) {
+      this.velocity.set(0, 0, 0);
+      return;
+    }
     if (this.phase === 'idle') {
       this.spool = Math.max(0, this.spool - dt);
       this.velocity.set(0, 0, 0);

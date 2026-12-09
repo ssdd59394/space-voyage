@@ -34,6 +34,8 @@ export class Ship {
   private warpLight: THREE.PointLight;
   private stripBase: [THREE.MeshBasicMaterial, THREE.Color][] = [];
   private alarmLight: THREE.PointLight;
+  private interiorLight: THREE.PointLight;
+  private sunBase: number;
   private static RED = new THREE.Color(3, 0.15, 0.1);
 
   constructor(gl: THREE.WebGLRenderer, quality: Quality, planets: Planet[], sunIntensity: number) {
@@ -71,6 +73,11 @@ export class Ship {
     this.warpLight = new THREE.PointLight(0x7aa8ff, 0, 12, 1.5);
     this.warpLight.position.set(0, 2.4, -8.5);
     this.scene.add(this.warpLight);
+    // light from outside when inside a planet / in the entry plasma
+    this.interiorLight = new THREE.PointLight(0xffffff, 0, 14, 1.2);
+    this.interiorLight.position.set(0, 2.2, -8);
+    this.scene.add(this.interiorLight);
+    this.sunBase = sunIntensity;
     // red alert
     this.alarmLight = new THREE.PointLight(0xff2a1a, 0, 7, 1.5);
     this.alarmLight.position.set(0, 2.7, -3.6);
@@ -125,6 +132,13 @@ export class Ship {
     const flicker = 0.85 + 0.15 * Math.sin(time * 31) * Math.sin(time * 17);
     this.warpLight.intensity = warp * 3 * flicker + spool * 0.4;
     for (const [m, base] of this.stripBase) m.color.copy(base).multiplyScalar(1 + spool * 0.6 + warp * 1.2 * flicker);
+  }
+
+  /** Outside light while diving (layer glow, plasma, lightning); scale the sunlight (0 inside a planet). */
+  setInteriorLight(color: THREE.Color | null, intensity: number, sunScale: number) {
+    this.interiorLight.intensity = color ? intensity : 0;
+    if (color) this.interiorLight.color.copy(color);
+    this.sunLight.intensity = this.sunBase * sunScale;
   }
 
   /** Red alert: pulsing red light and strips (call after setEngines). 0..1 */

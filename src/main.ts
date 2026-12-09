@@ -20,14 +20,16 @@ import { Travel } from './travel/Travel';
 import { WarpEffect } from './travel/WarpEffect';
 import { Cutaway } from './explore/Cutaway';
 import { LayerLabels } from './ui/LayerLabels';
-import { PLANET_INFO } from './scene/planetInfo';
+import { PLANET_INFO, DIVE_LINES } from './scene/planetInfo';
+import { Dive } from './explore/Dive';
+import { InteriorView } from './explore/InteriorView';
 import { Hazards, type FieldKind } from './action/Hazards';
 import { Pilot } from './pilot/Pilot';
 import { PilotControls } from './pilot/PilotControls';
 import { SpaceDust } from './scene/SpaceDust';
 import { SHIP_SCALE } from './ship/Ship';
 
-type Mode = 'loading' | 'landing' | 'launching' | 'cockpit' | 'overview' | 'transition' | 'focus' | 'chase';
+type Mode = 'loading' | 'landing' | 'launching' | 'cockpit' | 'overview' | 'transition' | 'focus' | 'chase' | 'dive';
 type Experience = 'watch' | 'pilot';
 
 const LANDING_POS = new THREE.Vector3(0, 180, 2500);
@@ -127,6 +129,9 @@ async function main() {
   const pilot = new Pilot();
   const dust = new SpaceDust(q.isMobile ? 300 : 700);
   scene.add(dust.points);
+  const dive = new Dive(q.reducedMotion);
+  const interior = new InteriorView(q.isMobile ? 250 : 600);
+  scene.add(interior.group);
   const warpFx = new WarpEffect(q.isMobile ? 500 : 1200);
   scene.add(warpFx.group);
   const travel = new Travel(ship, q.reducedMotion);
@@ -179,6 +184,10 @@ async function main() {
   const infoPanel = $('info-panel');
   const infoToggle = $<HTMLButtonElement>('info-toggle');
   const insideBtn = $<HTMLButtonElement>('btn-inside');
+  const diveBtn = $<HTMLButtonElement>('btn-dive');
+  const diveHud = $('dive-hud');
+  const diveMeter = $('dive-meter');
+  const diveActions = $('dive-actions');
   const layerLabels = new LayerLabels($('layers'));
   const narrow = () => innerWidth < 640;
   const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -249,19 +258,24 @@ async function main() {
     mode = m;
     const inCockpit = m === 'cockpit';
     const moving = travel.travelling;
-    look.enabled = inCockpit;
+    look.enabled = inCockpit || m === 'dive';
+    diveHud.classList.toggle('hidden', m !== 'dive');
+    diveMeter.classList.toggle('hidden', m !== 'dive');
+    diveActions.classList.toggle('hidden', m !== 'dive');
     labels.visible = m === 'overview' || m === 'focus' || m === 'chase';
     viewBtn.textContent = inCockpit ? (experience === 'pilot' ? 'Chase view' : 'Outside view') : 'Cockpit';
     viewBtn.classList.toggle('hidden', moving || !(m === 'cockpit' || m === 'overview' || m === 'focus' || m === 'chase'));
     backBtn.classList.toggle('hidden', m !== 'focus');
-    focusName.textContent = m === 'focus' && focused ? focused.def.name : travel.phase === 'orbit' && travel.target ? `${travel.target.def.name} orbit` : '';
+    focusName.textContent = m === 'dive' ? '' : m === 'focus' && focused ? focused.def.name : travel.phase === 'orbit' && travel.target ? `${travel.target.def.name} orbit` : '';
     card.classList.toggle('hidden', moving || !(inCockpit && destination) || (travel.phase === 'orbit' && travel.target === destination));
     travelHud.classList.toggle('hidden', !moving);
     skipBtn.classList.toggle('hidden', !moving);
     if (m !== 'focus' && cutaway.planet) closeInside(true);
     refreshInfo(m);
     const pilotHint = isTouch ? 'Stick to steer · THRUST to fly · FIRE to shoot' : 'W/S thrust · A/D turn · ↑↓ pitch · Shift boost · Click or Space to fire';
-    hint.textContent = moving
+    hint.textContent = m === 'dive'
+      ? 'Drag to look around'
+      : moving
       ? 'Drag to look around · Skip to arrive now'
       : m === 'chase'
       ? pilotHint
@@ -326,7 +340,9 @@ async function main() {
     if (m !== infoMode) setCollapsed(m === 'cockpit' || narrow());
     infoMode = m;
     const open = cutaway.planet === p && cutaway.active;
-    insideBtn.textContent = open ? 'Close cutaway' : 'Explore inside';
+    insideBtn.textContent = open ? 'Close cutaway' : 'Cutaway view';
+    // diving needs the ship: available while orbiting this planet
+    diveBtn.classList.toggle('hidden', !(travel.phase === 'orbit' && travel.target === p));
     insideBtn.classList.toggle('active', open);
   }
   infoToggle.addEventListener('click', () => setCollapsed(!infoPanel.classList.contains('collapsed')));
@@ -355,6 +371,71 @@ async function main() {
     else if (mode === 'cockpit') toOutside(() => openInside(p));
     else if (mode === 'focus') openInside(p);
   });
+
+  // ---------------------------------------------------------------- dive to the core
+  const fmtPressure = (gpa: number) => {
+    const atm = gpa * 9869.2;
+    if (atm < 10) return `${atm.toFixed(atm < 0.1 ? 3 : 1)} atm`;
+    if (atm < 1e4) return `${fmt(Math.round(atm))} atm`;
+    if (atm < 1e6) return `${fmt(Math.round(atm / 1000))} thousand atm`;
+    return `${(atm / 1e6).toFixed(1)} million atm`;
+  };
+  function startDive(p: Planet) {
+    if (dive.active || !(travel.phase === 'orbit' && travel.target === p)) return;
+    if (cutaway.planet) closeInside(true);
+    pilot.active = false;
+    travel.suspended = true;
+    p.loadHighRes();
+    dive.start(p, ship.position, ship.baseQuaternion);
+    $('dive-planet').textContent = `${p.def.name} · Entry`;
+    $('dive-layer').textContent = p.def.radius > 4 ? 'Into the clouds' : 'Atmospheric entry';
+    $('dive-detail').textContent = 'Hold on. The air ahead is turning to fire.';
+    $('dive-segs').innerHTML = dive.layers.map((l) => `<div style="background:#${new THREE.Color(l.color).getHexString()}"></div>`).join('');
+    $('dive-skip').classList.remove('hidden');
+    $('dive-return').textContent = 'Abort';
+    setMode('dive');
+  }
+  diveBtn.addEventListener('click', () => {
+    const p = infoPlanet();
+    if (!p) return;
+    if (mode === 'focus') toCockpit(() => startDive(p));
+    else if (mode === 'cockpit') startDive(p);
+  });
+  $('dive-skip').addEventListener('click', () => dive.skipToCore());
+  $('dive-return').addEventListener('click', () => dive.ascend());
+  dive.onSurface = () => flash(0.9);
+  dive.onLayer = (i) => {
+    if (i > 0) flash(0.3);
+    const l = dive.layers[i];
+    const h = $('dive-layer');
+    h.textContent = l.name;
+    h.classList.remove('pop');
+    void h.offsetWidth;
+    h.classList.add('pop');
+    $('dive-planet').textContent = `${dive.planet!.def.name} · Layer ${i + 1} of ${dive.layers.length}`;
+    $('dive-detail').textContent = `${l.detail}. ${DIVE_LINES[dive.data[i].kind]}`;
+    $('dive-return').textContent = 'Return to orbit';
+  };
+  dive.onCore = () => {
+    flash(0.6);
+    const p = dive.planet!;
+    const h = $('dive-layer');
+    h.textContent = `Centre of ${p.def.name}`;
+    h.classList.remove('pop');
+    void h.offsetWidth;
+    h.classList.add('pop');
+    $('dive-planet').textContent = `${p.def.name} · You made it`;
+    $('dive-detail').textContent = `${fmt(p.def.facts.diameterKm / 2)} km below the ${p.def.radius > 4 ? 'cloud tops' : 'surface'}, at the very centre of ${p.def.name}. ${PLANET_INFO[p.def.id].fact}`;
+    $('dive-skip').classList.add('hidden');
+    $('dive-return').textContent = 'Return to orbit';
+  };
+  dive.onExit = () => {
+    flash(0.9);
+    travel.suspended = false;
+    const p = dive.planet;
+    setMode('cockpit');
+    if (p) toast(`Back in orbit around ${p.def.name}.`);
+  };
 
   function selectDestination(p: Planet | null) {
     destination = p;
@@ -595,7 +676,7 @@ async function main() {
     );
   }
 
-  function toCockpit() {
+  function toCockpit(then?: () => void) {
     if (mode !== 'overview' && mode !== 'focus' && mode !== 'chase') return;
     focused = null;
     const headPos = new THREE.Vector3(), headQuat = new THREE.Quaternion();
@@ -605,6 +686,7 @@ async function main() {
       () => {
         look.reset(0, HEAD_PITCH);
         setMode('cockpit');
+        then?.();
       },
       camera.position.distanceTo(ship.position) > 100 ? 3.6 : 2.4,
       () => (ship.headPose(0, HEAD_PITCH, headPos, headQuat), headQuat.clone()),
@@ -615,7 +697,8 @@ async function main() {
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (travel.travelling) skipTravel();
+      if (dive.active) dive.ascend();
+      else if (travel.travelling) skipTravel();
       else if (mode === 'focus' && cutaway.active) closeInside();
       else if (mode === 'focus') toOverview();
       else if (mode === 'cockpit' && destination) selectDestination(null);
@@ -751,6 +834,8 @@ async function main() {
     system.update(time, dt, yearsPerSecond, renderer.dpr);
     travel.update(dt);
     cutaway.update(dt, time, system.sun.group.position);
+    dive.update(dt);
+    if (dive.phase === 'entry') ship.setPose(dive.pos, dive.quat);
 
     // ---- free flight (pilot mode)
     const canFly = experience === 'pilot' && (mode === 'cockpit' || mode === 'chase') && !travel.travelling;
@@ -828,6 +913,8 @@ async function main() {
       : travel.phase === 'warp' ? 'WARP'
       : travel.phase === 'arrive' ? 'ARRIVING'
       : travel.phase === 'encounter' ? 'EVASIVE'
+      : dive.phase === 'core' ? 'CORE'
+      : dive.active ? 'DIVE'
       : pilot.active ? 'MANUAL'
       : destination && !(travel.phase === 'orbit' && travel.target === destination) ? 'READY'
       : travel.phase === 'orbit' ? 'ORBIT' : 'PARKED';
@@ -890,7 +977,7 @@ async function main() {
           else toast('Welcome aboard. Drag to look around.');
         }
       }
-    } else if (mode === 'cockpit') {
+    } else if (mode === 'cockpit' || mode === 'dive') {
       look.update(dt);
       const offset = new THREE.Vector3();
       if (!q.reducedMotion) {
@@ -899,6 +986,9 @@ async function main() {
         const s = travel.spool * 0.003 + travel.warp * 0.009;
         offset.x += s * (Math.sin(time * 47) + 0.5 * Math.sin(time * 83));
         offset.y += s * (Math.sin(time * 53 + 1) + 0.5 * Math.sin(time * 71));
+        const ds = dive.shake * 0.012;
+        offset.x += ds * (Math.sin(time * 37) + 0.6 * Math.sin(time * 91));
+        offset.y += ds * (Math.sin(time * 43 + 1.3) + 0.6 * Math.sin(time * 77));
         const hs = impactShake * 0.05;
         offset.x += hs * Math.sin(time * 61);
         offset.y += hs * Math.sin(time * 47 + 2);
@@ -955,6 +1045,41 @@ async function main() {
       stars.uniforms.uStretch.value = travel.warp * 1.5 + pilot.boostLevel * 0.35;
     }
     warpFx.update(dt, camera, ship.quaternion, travel.warp, travel.streakSpeed);
+    // inside a planet
+    const looks = dive.looks();
+    interior.update(dt, time, camera, ship.quaternion, {
+      inside: dive.inside, a: looks.a, b: looks.b, mix: looks.mix, speed: dive.speed,
+      plasma: q.reducedMotion ? dive.plasma * 0.6 : dive.plasma, pixelRatio: renderer.dpr,
+    });
+    if (dive.inside && looks.a) {
+      const c = new THREE.Color(looks.a.color).offsetHSL(0.02, 0.15, 0.15);
+      if (looks.b) c.lerp(new THREE.Color(looks.b.color).offsetHSL(0.02, 0.15, 0.15), looks.mix);
+      const glow = looks.a.glow + ((looks.b?.glow ?? looks.a.glow) - looks.a.glow) * looks.mix;
+      const flashL = looks.a.kind === 'gas' ? interior.lightning * 8 : 0;
+      const coreDim = looks.a.kind === 'core' ? 0.45 : 1;
+      ship.setInteriorLight(c, (0.8 + glow * 2.2) * coreDim + flashL, 0);
+    } else if (dive.phase === 'entry') {
+      ship.setInteriorLight(new THREE.Color(1, 0.45, 0.15), dive.plasma * 6, 1);
+    } else ship.setInteriorLight(null, 0, 1);
+    // inside a planet the whole view is bright: soften the bloom so it does not wash out the cockpit
+    {
+      const coreView = dive.inside && (dive.phase === 'core' || looks.a?.kind === 'core');
+      const target = !dive.inside ? 0.6 : coreView ? 0.12 : 0.3;
+      renderer.bloom.strength += (target - renderer.bloom.strength) * Math.min(1, dt * 3);
+    }
+    if (dive.active) {
+      const r = dive.readout();
+      if (dive.inside) {
+        $('dive-depth').textContent = `${fmt(Math.round(dive.phase === 'core' ? dive.planet!.def.facts.diameterKm / 2 : r.depthKm))} km`;
+        $('dive-temp').textContent = `${fmt(Math.round(r.tempC))} °C`;
+        $('dive-pressure').textContent = fmtPressure(r.gpa);
+      } else {
+        $('dive-depth').textContent = '0 km';
+        $('dive-temp').textContent = '—';
+        $('dive-pressure').textContent = '—';
+      }
+      $('dive-marker').style.top = `${(dive.progress * 100).toFixed(1)}%`;
+    }
     const dustAlpha = pilot.active ? Math.min(1, pilot.speed / 6) * 0.9 : travel.phase === 'encounter' ? 0.7 : 0;
     dust.update(camera, mode === 'cockpit' || mode === 'chase' ? dustAlpha : 0, renderer.dpr);
 
@@ -977,7 +1102,7 @@ async function main() {
 
     // ship pass: only when the ship can matter on screen
     ship.syncCamera(camera);
-    renderer.overlayEnabled = mode === 'cockpit' || mode === 'chase' || mode === 'launching' || ship.distanceTo(camera.position) < 120;
+    renderer.overlayEnabled = mode === 'cockpit' || mode === 'chase' || mode === 'dive' || mode === 'launching' || ship.distanceTo(camera.position) < 120;
 
     // holo label (hovered planet, else the destination)
     if (mode === 'cockpit') {
@@ -993,11 +1118,11 @@ async function main() {
       } else holoLabel.classList.add('hidden');
     }
 
-    meteors.update(dt, camera, !q.reducedMotion && mode !== 'transition');
+    meteors.update(dt, camera, !q.reducedMotion && mode !== 'transition' && !dive.inside);
     const occluders = system.planets.map((p) => ({ c: p.worldPos, r: p.def.radius }));
     flare.update(camera, system.sun.group.position, SUN_RADIUS, occluders, dt);
 
-    renderer.render(dt, flare.visible ? flare : undefined);
+    renderer.render(dt, flare.visible && !dive.inside ? flare : undefined);
 
     if (fpsEl) {
       fpsFrames++;
@@ -1020,7 +1145,7 @@ async function main() {
   hud.classList.add('hidden');
 
   // expose for debugging in the console
-  Object.assign(window, { __space: { scene, camera, controls, system, ship, renderer, missing, look, travel, warpFx, cutaway, hazards, pilot, controlsUi, mode: () => mode, setExperience } });
+  Object.assign(window, { __space: { scene, camera, controls, system, ship, renderer, missing, look, travel, warpFx, cutaway, hazards, pilot, controlsUi, dive, mode: () => mode, setExperience } });
 }
 
 main().catch((err) => {

@@ -11,6 +11,7 @@ uniform float uAspect;
 uniform float uVis;
 uniform float uSize;      // apparent sun size (NDC units)
 varying vec2 vUv;
+float sq(float x){ return x * x; }
 float disc(vec2 p, vec2 c, float r, float soft){ return 1.0 - smoothstep(r - soft, r, length(p - c)); }
 float hex(vec2 p, vec2 c, float r){
   vec2 q = abs(p - c);
@@ -39,7 +40,7 @@ void main(){
   g += vec3(0.7, 0.5, 1.0) * hex(p, s + axis * 1.55, 0.14) * 0.05;
   g += vec3(1.0, 0.8, 0.5) * disc(p, s + axis * 2.0, 0.2, 0.15) * 0.035;
   // halo ring
-  float ring = exp(-pow((r - 0.42) / 0.025, 2.0));
+  float ring = exp(-sq((r - 0.42) / 0.025));
   g += vec3(0.6, 0.75, 1.0) * ring * 0.03;
   col += g;
   gl_FragColor = vec4(col * uVis, 1.0);

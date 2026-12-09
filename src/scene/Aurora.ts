@@ -30,15 +30,15 @@ void main(){
   float hemi = sign(vLocal.y);
   // wavy oval
   float wob = snoise(vec3(lon * 2.0, hemi * 3.0, uTime * 0.07)) * 0.05;
-  float band = exp(-pow((lat - uLat - wob) / 0.045, 2.0));
+  float band = exp(-sq((lat - uLat - wob) / 0.045));
   // drifting curtains and fine vertical rays
   float curtain = snoise(vec3(lon * 5.0, hemi * 7.0, uTime * 0.18)) * 0.5 + 0.5;
-  float rays = pow(snoise(vec3(lon * 46.0, hemi, uTime * 0.6)) * 0.5 + 0.5, 2.0);
+  float rays = sq(clamp(snoise(vec3(lon * 46.0, hemi, uTime * 0.6)) * 0.5 + 0.5, 0.0, 1.0));
   float pulse = 0.75 + 0.25 * sin(uTime * 0.9 + lon * 3.0);
   vec3 N = normalize(vNormalW);
   float dark = smoothstep(0.25, -0.15, dot(N, normalize(uSunPos - vWorld)));
   vec3 V = normalize(cameraPosition - vWorld);
-  float limb = 0.35 + 0.9 * pow(1.0 - abs(dot(N, V)), 1.5); // thicker-looking toward the limb
+  float limb = 0.35 + 0.9 * pow(max(1.0 - abs(dot(N, V)), 0.0), 1.5); // thicker-looking toward the limb
   float I = band * (0.25 + curtain) * (0.4 + rays) * pulse * dark * limb * uStrength;
   float upper = smoothstep(0.0, 0.03, lat - uLat - wob);
   gl_FragColor = vec4(mix(uLow, uHigh, upper) * I, 1.0);

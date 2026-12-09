@@ -4,6 +4,26 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+
+/**
+ * Replaces NaN/Inf pixels with black and caps extreme HDR values. Without this, a single invalid
+ * pixel (which some GPU drivers produce for edge-case math) is smeared by the bloom blur into
+ * large black rectangles. The test reads the float's bits, so compilers cannot optimise it away.
+ */
+const SanitizeShader = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    bool bad(float x){ return (floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u; }
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      if (bad(c.r) || bad(c.g) || bad(c.b)) c.rgb = vec3(0.0);
+      gl_FragColor = vec4(clamp(c.rgb, 0.0, 512.0), 1.0);
+    }`,
+};
 import { detectQuality, type Quality } from './quality';
 
 /**
@@ -43,6 +63,7 @@ export class Renderer {
     this.composer = new EffectComposer(this.gl, target);
     this.renderPass = new RenderPass(scene, camera);
     this.composer.addPass(this.renderPass);
+    this.composer.addPass(new ShaderPass(SanitizeShader));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.6, 0.35, 0.95);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());

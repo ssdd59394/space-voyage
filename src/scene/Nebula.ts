@@ -24,10 +24,10 @@ vec4 bakePixel(vec2 uv){
 
   // Milky Way band with dark dust lanes and a brighter core
   float gl = dot(d, uGal);
-  float band = exp(-pow(gl / 0.16, 2.0));
-  float core = exp(-pow(length(d - normalize(cross(uGal, vec3(0.0, 0.0, 1.0)))) / 0.55, 2.0));
+  float band = exp(-sq(gl / 0.16));
+  float core = exp(-sq(length(d - normalize(cross(uGal, vec3(0.0, 0.0, 1.0)))) / 0.55));
   float mottled = 0.55 + 0.45 * fbm(d * 9.0 + 70.0, 6);
-  float dust = smoothstep(0.05, 0.4, fbm(d * vec3(6.0) + 90.0, 6)) * exp(-pow(gl / 0.05, 2.0));
+  float dust = smoothstep(0.05, 0.4, fbm(d * vec3(6.0) + 90.0, 6)) * exp(-sq(gl / 0.05));
   vec3 mw = vec3(0.55, 0.52, 0.62) * band * mottled * (1.0 + core * 1.6);
   mw *= 1.0 - dust * 0.8;
   col += mw * 0.16;

@@ -24,7 +24,7 @@ varying vec3 vViewDir;
 varying vec3 vWorld;
 void main(){
   float f = 1.0 - abs(dot(normalize(vNormalV), normalize(vViewDir)));
-  float rim = pow(f, 1.6);
+  float rim = pow(max(f, 0.0), 1.6);
   float scan = 0.65 + 0.35 * sin(vWorld.y * 900.0 - uTime * 6.0);
   float band = smoothstep(0.0, 0.02, abs(fract(vWorld.y * 6.0 - uTime * 0.4) - 0.5)) * 0.25 + 0.75;
   float flick = 1.0 - uFlicker * (0.5 + 0.5 * sin(uTime * 37.0 + vWorld.x * 40.0)) * step(0.97, fract(sin(floor(uTime * 8.0) * 12.9898) * 43758.5453));
@@ -37,7 +37,7 @@ uniform vec3 uColor;
 uniform float uTime;
 varying vec2 vUv;
 void main(){
-  float fade = pow(1.0 - vUv.y, 1.5) * 0.18;
+  float fade = pow(max(1.0 - vUv.y, 0.0), 1.5) * 0.18;
   float streaks = 0.7 + 0.3 * sin(vUv.x * 80.0 + uTime * 2.0);
   gl_FragColor = vec4(uColor * fade * streaks, 1.0);
 }`;

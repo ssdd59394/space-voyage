@@ -14,7 +14,7 @@ uniform float uFade;
 varying float vT;
 varying float vSide;
 void main(){
-  float a = pow(1.0 - vT, 2.2) * (1.0 - vSide * vSide);
+  float a = pow(clamp(1.0 - vT, 0.0, 1.0), 2.2) * (1.0 - vSide * vSide);
   vec3 col = mix(vec3(1.0, 0.95, 0.85) * 4.0, vec3(0.5, 0.7, 1.0), vT);
   gl_FragColor = vec4(col * a * uFade, 1.0);
 }`;

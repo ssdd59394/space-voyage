@@ -23,7 +23,7 @@ void main(){
   if (d > 1.0) discard;
   vec3 dust = vec3(1.0, 0.86, 0.62);
   vec3 ion = vec3(0.45, 0.7, 1.0);
-  float fade = pow(1.0 - vAge, 1.6) * exp(-d * 2.5);
+  float fade = pow(clamp(1.0 - vAge, 0.0, 1.0), 1.6) * exp(-d * 2.5);
   gl_FragColor = vec4(mix(dust, ion, vKind) * fade * uActivity * mix(0.16, 0.22, vKind), 1.0);
 }`;
 

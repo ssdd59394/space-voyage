@@ -34,10 +34,10 @@ void main(){
   float Ra2 = uAtmoRadius * uAtmoRadius;
   if (h2 > Ra2) discard;
   float h = sqrt(max(h2, 0.0));
-  float halfChord = sqrt(Ra2 - h2);
+  float halfChord = sqrt(max(Ra2 - h2, 0.0));
   float t0 = max(-b - halfChord, 0.0);
   float t1 = -b + halfChord;
-  if (h < uRadius) t1 = -b - sqrt(uRadius * uRadius - h2);
+  if (h < uRadius) t1 = -b - sqrt(max(uRadius * uRadius - h2, 0.0));
   float len = max(t1 - t0, 0.0);
   float maxLen = 2.0 * sqrt(Ra2 - uRadius * uRadius);
   float alt = clamp((max(h, uRadius) - uRadius) / (uAtmoRadius - uRadius), 0.0, 1.0);
@@ -51,7 +51,7 @@ void main(){
   vec3 col = mix(uSunset * 0.7, uColor, smoothstep(-0.1, 0.08, mu));
   // forward scattering towards the camera when back-lit
   float fwd = pow(max(dot(rd, L), 0.0), 8.0) * 0.6;
-  float I = pow(depth, 0.75) * uStrength * (lit + fwd * smoothstep(-0.5, 0.0, mu));
+  float I = pow(max(depth, 0.0), 0.75) * uStrength * (lit + fwd * smoothstep(-0.5, 0.0, mu));
   gl_FragColor = vec4(col * I, 1.0);
 }
 `;
@@ -272,11 +272,11 @@ uniform vec3 uPlanetCenter;`,
     vec3 Vn = normalize(cameraPosition - vWPos);
     float nf = 1.0 - max(dot(normalize(vWNormal), Vn), 0.0);
     float darkSide = smoothstep(0.15, -0.35, sunNdl);
-    totalEmissiveRadiance += uNightRimColor * (pow(nf, 2.5) * 0.12 + 0.004) * darkSide;
+    totalEmissiveRadiance += uNightRimColor * (pow(clamp(nf, 0.0, 1.0), 2.5) * 0.12 + 0.004) * darkSide;
   }
 #ifdef USE_ATMO_RIM
   vec3 Vw = normalize(cameraPosition - vWPos);
-  float fres = pow(1.0 - max(dot(normalize(vWNormal), Vw), 0.0), 4.0);
+  float fres = pow(clamp(1.0 - dot(normalize(vWNormal), Vw), 0.0, 1.0), 4.0);
   totalEmissiveRadiance += uAtmoColor * fres * smoothstep(-0.15, 0.5, sunNdl) * uAtmoRim;
 #endif`,
         )

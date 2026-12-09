@@ -15,7 +15,7 @@ uniform int uKind;
 uniform int uOutput;
 uniform float uSeed;
 
-vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }
+vec3 lin(vec3 c){ return pow(max(c, vec3(0.0)), vec3(2.2)); }
 
 // ---- crater field: returns height contribution and a "fresh ejecta" mask
 vec2 craters(vec3 p, float scale, float seed){
@@ -23,7 +23,7 @@ vec2 craters(vec3 p, float scale, float seed){
   float r = 0.18 + 0.22 * fract(c.y * 7.31);
   float d = c.x / r;
   float bowl = d < 1.0 ? (d * d - 1.0) * 0.6 : 0.0;
-  float rim = exp(-pow((d - 1.0) / 0.22, 2.0)) * 0.35;
+  float rim = exp(-sq((d - 1.0) / 0.22)) * 0.35;
   float ray = d < 3.0 && c.y > 0.93 ? (1.0 - d / 3.0) : 0.0;
   float present = step(0.35, c.y); // not every cell has a crater
   return vec2((bowl + rim) * present, ray);
@@ -70,7 +70,7 @@ Surf earth(vec3 p){
 
   // biomes
   float moist = fbm(p * 2.6 + uSeed + 21.0, 5) * 0.5 + 0.5;
-  float desertBand = exp(-pow((latN - 0.38) / 0.13, 2.0));
+  float desertBand = exp(-sq((latN - 0.38) / 0.13));
   float desert = smoothstep(0.55, 0.85, desertBand * 1.1 + (1.0 - moist) * 0.6 - 0.3);
   vec3 forest = vec3(0.12, 0.24, 0.08), grass = vec3(0.33, 0.40, 0.17), sand = vec3(0.80, 0.66, 0.44);
   vec3 tundra = vec3(0.42, 0.40, 0.31), rock = vec3(0.45, 0.39, 0.33), snow = vec3(0.95, 0.96, 0.98);
@@ -102,7 +102,7 @@ Surf earth(vec3 p){
   // clouds: warped fbm + circulation bands (ITCZ, storm tracks)
   vec3 cq = p + 0.45 * vec3(fbm(p * 3.0 + 50.0, 5), fbm(p * 3.0 + 60.0, 5), fbm(p * 3.0 + 70.0, 5));
   float cl = fbm(cq * vec3(3.0, 6.0, 3.0) + uSeed + 90.0, 8) - 0.35 * ridged(cq * 9.0 + 13.0, 4) + 0.12;
-  float bands = 0.12 * exp(-pow(lat / 0.1, 2.0)) + 0.18 * exp(-pow((lat - 0.75) / 0.15, 2.0)) - 0.1 * desertBand;
+  float bands = 0.12 * exp(-sq(lat / 0.1)) + 0.18 * exp(-sq((lat - 0.75) / 0.15)) - 0.1 * desertBand;
   s.clouds = smoothstep(0.1, 0.5, cl + bands) * 0.92;
   return s;
 }
@@ -115,7 +115,7 @@ Surf mars(vec3 p){
   vec2 c2 = craters(p, 16.0, uSeed + 2.0);
   float h = fbm(q * 1.5 + uSeed + 9.0, 6) * 0.6 + ridged(q * 4.0, 5) * 0.25 + c1.x * 0.4 + c2.x * 0.2;
   // a long canyon near the equator
-  float canyon = exp(-pow((p.y + 0.12 + fbm(p * 6.0, 3) * 0.03) / 0.025, 2.0)) * smoothstep(0.2, 0.6, p.x) * 0.6;
+  float canyon = exp(-sq((p.y + 0.12 + fbm(p * 6.0, 3) * 0.03) / 0.025)) * smoothstep(0.2, 0.6, p.x) * 0.6;
   h -= canyon;
   s.height = h * 0.5 + 0.5;
   vec3 dark = vec3(0.46, 0.25, 0.15), mid = vec3(0.72, 0.39, 0.21), light = vec3(0.85, 0.58, 0.40);
@@ -184,7 +184,7 @@ Surf neptune(vec3 p){
   float sw;
   float gds = spot(p, -0.35, -0.8, 0.16, 0.07, sw);
   col = mix(col, vec3(0.06, 0.10, 0.35), gds * 0.85);
-  float streak = smoothstep(0.6, 0.9, fbm(vec3(p.x * 4.0, p.y * 40.0, p.z * 4.0) + uSeed, 5)) * exp(-pow((p.y + 0.5) / 0.06, 2.0));
+  float streak = smoothstep(0.6, 0.9, fbm(vec3(p.x * 4.0, p.y * 40.0, p.z * 4.0) + uSeed, 5)) * exp(-sq((p.y + 0.5) / 0.06));
   s.color = mix(col, vec3(0.92, 0.95, 1.0), streak * 0.8 + gds * smoothstep(0.85, 1.0, sw) * 0.2);
   return s;
 }

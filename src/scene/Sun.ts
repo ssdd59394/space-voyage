@@ -73,7 +73,7 @@ void main(){
   float a = atan(vUv.y, vUv.x);
   vec3 sp = vec3(cos(a) * 2.0, sin(a) * 2.0, x * 0.6 - uTime * 0.04);
   float streamers = 0.55 + 0.9 * max(fbm(sp + vec3(0.0, 0.0, uTime * 0.01), 5), 0.0);
-  float glow = 0.9 / pow(x, 3.2) + 0.03 / x;
+  float glow = 0.9 / pow(max(x, 1.0), 3.2) + 0.03 / max(x, 1.0);
   float edge = 1.0 - smoothstep(0.6, 1.0, r);
   vec3 col = mix(vec3(1.0, 0.55, 0.2), vec3(1.0, 0.85, 0.6), 1.0 / x);
   gl_FragColor = vec4(col * glow * streamers * edge * 0.9, 1.0);

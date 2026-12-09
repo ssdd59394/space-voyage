@@ -8,6 +8,9 @@ export interface ScreenInfo {
   status: string;
   /** 0..1 while travelling */
   progress: number | null;
+  contacts: number;
+  /** 0..1 */
+  shield: number;
 }
 
 type Painter = (g: CanvasRenderingContext2D, w: number, h: number, info: ScreenInfo, t: number) => void;
@@ -33,7 +36,7 @@ function frame(g: CanvasRenderingContext2D, w: number, h: number, title: string)
   g.fillRect(16, 38, w - 32, 1);
 }
 
-const radar: Painter = (g, w, h, _i, t) => {
+const radar: Painter = (g, w, h, info, t) => {
   frame(g, w, h, 'PROXIMITY // SCAN');
   const cx = w * 0.32, cy = h * 0.58, r = h * 0.36;
   g.strokeStyle = CY_DIM;
@@ -55,8 +58,16 @@ const radar: Painter = (g, w, h, _i, t) => {
   }
   g.font = FONT(15);
   g.fillStyle = CY;
-  const rows = ['CONTACTS   4', 'DEBRIS     LOW', 'SHIELD     NOMINAL', `SWEEP      ${((a / Math.PI) * 180).toFixed(0).padStart(3, '0')}°`];
-  rows.forEach((s, i) => g.fillText(s, w * 0.6, 72 + i * 28));
+  const rows: [string, string?][] = [
+    [`CONTACTS   ${String(info.contacts).padStart(2, '0')}`, info.contacts > 0 ? '#ff5a4a' : undefined],
+    [`DEBRIS     ${info.contacts > 8 ? 'HIGH' : info.contacts > 0 ? 'MED' : 'LOW'}`, info.contacts > 8 ? AMBER : undefined],
+    [`SHIELD     ${Math.round(info.shield * 100)}%`, info.shield < 0.35 ? '#ff5a4a' : info.shield < 0.99 ? AMBER : undefined],
+    [`SWEEP      ${((a / Math.PI) * 180).toFixed(0).padStart(3, '0')}°`],
+  ];
+  rows.forEach(([s, c], i) => {
+    g.fillStyle = c ?? CY;
+    g.fillText(s, w * 0.6, 72 + i * 28);
+  });
 };
 
 const nav: Painter = (g, w, h, info, t) => {

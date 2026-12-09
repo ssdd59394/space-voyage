@@ -21,8 +21,14 @@ import { WarpEffect } from './travel/WarpEffect';
 import { Cutaway } from './explore/Cutaway';
 import { LayerLabels } from './ui/LayerLabels';
 import { PLANET_INFO } from './scene/planetInfo';
+import { Hazards, type FieldKind } from './action/Hazards';
+import { Pilot } from './pilot/Pilot';
+import { PilotControls } from './pilot/PilotControls';
+import { SpaceDust } from './scene/SpaceDust';
+import { SHIP_SCALE } from './ship/Ship';
 
-type Mode = 'loading' | 'landing' | 'launching' | 'cockpit' | 'overview' | 'transition' | 'focus';
+type Mode = 'loading' | 'landing' | 'launching' | 'cockpit' | 'overview' | 'transition' | 'focus' | 'chase';
+type Experience = 'watch' | 'pilot';
 
 const LANDING_POS = new THREE.Vector3(0, 180, 2500);
 const LANDING_LOOK = new THREE.Vector3();
@@ -115,7 +121,12 @@ async function main() {
   const ship = new Ship(gl, q, system.planets, system.sun.light.intensity);
   ship.place(SHIP_POS, SHIP_AIM);
   renderer.addOverlayScene(ship.scene, ship.camera);
-  ship.screens.update(0, { target: null, targetDistanceAU: null, time: 0, status: 'PARKED', progress: null }, true);
+  ship.screens.update(0, { target: null, targetDistanceAU: null, time: 0, status: 'PARKED', progress: null, contacts: 0, shield: 1 }, true);
+  const hazards = new Hazards(q.reducedMotion);
+  ship.scene.add(hazards.group);
+  const pilot = new Pilot();
+  const dust = new SpaceDust(q.isMobile ? 300 : 700);
+  scene.add(dust.points);
   const warpFx = new WarpEffect(q.isMobile ? 500 : 1200);
   scene.add(warpFx.group);
   const travel = new Travel(ship, q.reducedMotion);
@@ -170,6 +181,40 @@ async function main() {
   const insideBtn = $<HTMLButtonElement>('btn-inside');
   const layerLabels = new LayerLabels($('layers'));
   const narrow = () => innerWidth < 640;
+  const isTouch = matchMedia('(pointer: coarse)').matches;
+  const controlsUi = new PilotControls(document.body, isTouch);
+  const alertEl = $('alert');
+  const combatHud = $('combat-hud');
+  const hitFlash = $('hit-flash');
+  const pilotHelp = $('pilot-help');
+
+  // ---------------------------------------------------------------- watch / pilot
+  let experience: Experience = localStorage.getItem('voyager-mode') === 'pilot' ? 'pilot' : 'watch';
+  function setExperience(x: Experience, announce = false) {
+    experience = x;
+    try { localStorage.setItem('voyager-mode', x); } catch { /* private mode */ }
+    document.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === x)));
+    if (x === 'watch') {
+      pilot.active = false;
+      pilotHelp.classList.add('hidden');
+      if (mode === 'chase') toCockpit();
+    }
+    if (announce) {
+      if (x === 'pilot') showPilotHelp();
+      else toast('Watch mode: sit back, the ship flies and defends itself.');
+    }
+    if (mode !== 'landing' && mode !== 'loading') setMode(mode);
+  }
+  document.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) =>
+    b.addEventListener('click', () => setExperience(b.dataset.mode as Experience, mode !== 'landing')),
+  );
+  let helpTimer = 0;
+  function showPilotHelp() {
+    pilotHelp.classList.remove('hidden');
+    clearTimeout(helpTimer);
+    helpTimer = window.setTimeout(() => pilotHelp.classList.add('hidden'), 14000);
+  }
+  $('pilot-help-close').addEventListener('click', () => pilotHelp.classList.add('hidden'));
   const labels = new Labels($('labels'));
   labels.add('Sun', () => system.sun.group.position, 20);
   system.planets.forEach((p) => labels.add(p.def.name, () => p.worldPos, p.def.radius, () => focusPlanet(p)));
@@ -205,9 +250,9 @@ async function main() {
     const inCockpit = m === 'cockpit';
     const moving = travel.travelling;
     look.enabled = inCockpit;
-    labels.visible = m === 'overview' || m === 'focus';
-    viewBtn.textContent = inCockpit ? 'Outside view' : 'Cockpit';
-    viewBtn.classList.toggle('hidden', moving || !(m === 'cockpit' || m === 'overview' || m === 'focus'));
+    labels.visible = m === 'overview' || m === 'focus' || m === 'chase';
+    viewBtn.textContent = inCockpit ? (experience === 'pilot' ? 'Chase view' : 'Outside view') : 'Cockpit';
+    viewBtn.classList.toggle('hidden', moving || !(m === 'cockpit' || m === 'overview' || m === 'focus' || m === 'chase'));
     backBtn.classList.toggle('hidden', m !== 'focus');
     focusName.textContent = m === 'focus' && focused ? focused.def.name : travel.phase === 'orbit' && travel.target ? `${travel.target.def.name} orbit` : '';
     card.classList.toggle('hidden', moving || !(inCockpit && destination) || (travel.phase === 'orbit' && travel.target === destination));
@@ -215,8 +260,13 @@ async function main() {
     skipBtn.classList.toggle('hidden', !moving);
     if (m !== 'focus' && cutaway.planet) closeInside(true);
     refreshInfo(m);
+    const pilotHint = isTouch ? 'Stick to steer · THRUST to fly · FIRE to shoot' : 'W/S thrust · A/D turn · ↑↓ pitch · Shift boost · Click or Space to fire';
     hint.textContent = moving
       ? 'Drag to look around · Skip to arrive now'
+      : m === 'chase'
+      ? pilotHint
+      : inCockpit && experience === 'pilot'
+      ? `${pilotHint} · Holo-map to warp`
       : inCockpit
       ? 'Drag to look around · Tap a planet on the holo-map to set a course'
       : m === 'focus'
@@ -326,12 +376,21 @@ async function main() {
       return;
     }
     destination.loadHighRes();
+    pilot.active = false;
     travel.start(destination);
     $('travel-dest').textContent = destination.def.name;
     $('travel-status').textContent = 'Spooling warp drive';
     setMode(mode);
     skipBtn.focus({ preventScroll: true });
   });
+  travel.onEncounter = (kind) => {
+    flash(0.5);
+    $('travel-status').textContent = kind === 'belt' ? 'Asteroid field · shields up' : 'Rogue asteroids · shields up';
+    toast(experience === 'pilot' ? (isTouch ? 'Asteroids ahead! Hold FIRE to shoot.' : 'Asteroids ahead! Click or hold Space to fire.') : 'Asteroids ahead! Turrets engaged.');
+  };
+  travel.onEncounterEnd = () => {
+    $('travel-status').textContent = 'Re-engaging warp';
+  };
   travel.onWarpStart = () => {
     flash(0.7);
     $('travel-status').textContent = 'Warp';
@@ -509,8 +568,35 @@ async function main() {
   }
 
   /** Back into the seat. */
+  /** Pilot mode: third-person camera behind the ship. */
+  const CHASE_OFFSET = new THREE.Vector3(0, 6.5, 26);
+  const CHASE_LOOK = new THREE.Vector3(0, 2, -60);
+  const chaseQuat = new THREE.Quaternion();
+  function chasePose(outPos: THREE.Vector3, outQuat: THREE.Quaternion, q: THREE.Quaternion) {
+    const S = SHIP_SCALE;
+    const back = CHASE_OFFSET.clone();
+    back.z += pilot.boostLevel * 10;
+    outPos.copy(back).multiplyScalar(S).applyQuaternion(q).add(ship.position);
+    const look = CHASE_LOOK.clone().multiplyScalar(S).applyQuaternion(q).add(ship.position);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    outQuat.setFromRotationMatrix(new THREE.Matrix4().lookAt(outPos, look, up));
+  }
+  function toChase() {
+    if (mode !== 'cockpit') return;
+    holoLabel.classList.add('hidden');
+    chaseQuat.copy(ship.quaternion);
+    const p = new THREE.Vector3(), qq = new THREE.Quaternion();
+    startTween(
+      () => (chasePose(p, qq, ship.quaternion), p.clone()),
+      () => CHASE_LOOK.clone().multiplyScalar(SHIP_SCALE).applyQuaternion(ship.quaternion).add(ship.position),
+      () => setMode('chase'),
+      1.6,
+      () => (chasePose(p, qq, ship.quaternion), qq.clone()),
+    );
+  }
+
   function toCockpit() {
-    if (mode !== 'overview' && mode !== 'focus') return;
+    if (mode !== 'overview' && mode !== 'focus' && mode !== 'chase') return;
     focused = null;
     const headPos = new THREE.Vector3(), headQuat = new THREE.Quaternion();
     startTween(
@@ -524,7 +610,7 @@ async function main() {
       () => (ship.headPose(0, HEAD_PITCH, headPos, headQuat), headQuat.clone()),
     );
   }
-  viewBtn.addEventListener('click', () => (mode === 'cockpit' ? toOutside() : toCockpit()));
+  viewBtn.addEventListener('click', () => (mode === 'cockpit' ? (experience === 'pilot' ? toChase() : toOutside()) : toCockpit()));
   window.addEventListener('resize', () => refreshInfo());
 
   window.addEventListener('keydown', (e) => {
@@ -546,13 +632,16 @@ async function main() {
   window.addEventListener('pointerup', () => document.body.classList.remove('grabbing'));
   canvas.addEventListener('pointerup', (e) => {
     if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8 || performance.now() - downAt.t > 500) return;
-    if (mode === 'cockpit') {
-      if (travel.travelling) return;
-      const i = pickHolo(e.clientX, e.clientY);
-      if (i >= 0) {
-        selectDestination(system.planets[i]);
-        system.planets[i].loadHighRes();
+    if (mode === 'cockpit' || mode === 'chase') {
+      if (mode === 'cockpit' && !travel.travelling) {
+        const i = pickHolo(e.clientX, e.clientY);
+        if (i >= 0) {
+          selectDestination(system.planets[i]);
+          system.planets[i].loadHighRes();
+          return;
+        }
       }
+      if (canShoot()) fireAt(e.clientX, e.clientY);
       return;
     }
     if (mode !== 'overview' && mode !== 'focus') return;
@@ -568,6 +657,46 @@ async function main() {
   });
 
   const raycaster = new THREE.Raycaster();
+  /** Pilot mode: you shoot (free flight, or during an encounter). */
+  function canShoot() {
+    return experience === 'pilot' && (mode === 'cockpit' || mode === 'chase') && (!travel.travelling || travel.phase === 'encounter');
+  }
+  let lastShot = 0;
+  function fireAt(x: number, y: number) {
+    const now = performance.now();
+    if (now - lastShot < 110) return;
+    lastShot = now;
+    raycaster.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), ship.camera);
+    hazards.fire(raycaster.ray.origin.clone(), raycaster.ray.direction.clone());
+  }
+  function fireAuto() {
+    const now = performance.now();
+    if (now - lastShot < 140) return;
+    lastShot = now;
+    const origin = ship.camera.position.clone();
+    const t = hazards.nearestThreat(0.7, 1200);
+    const dir = t ? t.sub(origin).normalize() : new THREE.Vector3(0, 0, -1).applyQuaternion(ship.camera.quaternion);
+    hazards.fire(origin, dir);
+  }
+  let mouseX = innerWidth / 2, mouseY = innerHeight / 2;
+  window.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') { mouseX = e.clientX; mouseY = e.clientY; } });
+
+  // impacts: shake, red flash
+  let impactShake = 0;
+  hazards.onImpact = (s) => {
+    impactShake = Math.max(impactShake, s);
+    hitFlash.style.transition = 'none';
+    hitFlash.style.opacity = String(Math.min(1, 0.4 + s * 0.6) * (q.reducedMotion ? 0.5 : 1));
+    void hitFlash.offsetWidth;
+    hitFlash.style.transition = 'opacity 0.7s ease-out';
+    hitFlash.style.opacity = '0';
+    if (hazards.shield <= 0.01) toast('Shields down! Hull taking hits.');
+  };
+  const obstacles = [{ c: system.sun.group.position, r: SUN_RADIUS }, ...system.planets.map((p) => ({ c: p.worldPos, r: p.def.radius * (p.def.rings ? 1.05 : 1) }))];
+  let rogueClock = 0;
+  let nextRogue = 35 + Math.random() * 30;
+  let rogueLeft = 0;
+  let flyingUi = false;
   function pickHolo(x: number, y: number) {
     raycaster.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), ship.camera);
     const hits = raycaster.intersectObjects(ship.holo.hitTargets, false);
@@ -622,17 +751,90 @@ async function main() {
     system.update(time, dt, yearsPerSecond, renderer.dpr);
     travel.update(dt);
     cutaway.update(dt, time, system.sun.group.position);
-    ship.setEngines(travel.spool, travel.warp, time);
+
+    // ---- free flight (pilot mode)
+    const canFly = experience === 'pilot' && (mode === 'cockpit' || mode === 'chase') && !travel.travelling;
+    controlsUi.enabled = canFly || canShoot();
+    controlsUi.update();
+    if (canFly && !pilot.active && controlsUi.anyInput) {
+      if (travel.phase === 'orbit') {
+        travel.release();
+        setMode(mode);
+      }
+      pilot.takeControl(ship.position, ship.baseQuaternion);
+      pilotHelp.classList.add('hidden');
+    }
+    if (travel.travelling) pilot.active = false;
+    if (pilot.active && canFly) {
+      pilot.update(dt, controlsUi.input, obstacles);
+      ship.setPose(pilot.position, pilot.quaternion);
+    }
+    const flyUiNow = experience === 'pilot' && (mode === 'cockpit' || mode === 'chase') && (!travel.travelling || travel.phase === 'encounter');
+    if (flyUiNow !== flyingUi) {
+      flyingUi = flyUiNow;
+      controlsUi.setVisible(flyUiNow && isTouch);
+      document.body.classList.toggle('flying', flyUiNow);
+      document.body.classList.toggle('pilot-aim', flyUiNow);
+    }
+    if (controlsUi.firing && canShoot()) {
+      if (controlsUi.touchFire) fireAuto();
+      else fireAt(mouseX, mouseY);
+    }
+
+    // ---- asteroid fields
+    let field: FieldKind = null;
+    if (travel.phase === 'encounter') field = travel.encounterKind === 'belt' ? 'belt' : 'rogue';
+    else if (pilot.active && canFly) {
+      const p = ship.position;
+      const r = Math.hypot(p.x, p.z);
+      if (r > 180 && r < 222 && Math.abs(p.y) < 30) field = 'belt';
+      else if (r > 560 && r < 720 && Math.abs(p.y) < 50) field = 'kuiper';
+      if (pilot.speed > 3) rogueClock += dt;
+      if (rogueClock > nextRogue) {
+        rogueClock = 0;
+        nextRogue = 45 + Math.random() * 40;
+        rogueLeft = 14;
+        toast('Rogue asteroids incoming!');
+      }
+      if (rogueLeft > 0) {
+        rogueLeft -= dt;
+        field = field ?? 'rogue';
+      }
+    }
+    hazards.field = field;
+    const shipVel = pilot.active ? pilot.velocity : travel.velocity;
+    hazards.update(dt, time, ship, shipVel, experience === 'watch' && !pilot.active);
+    const danger = field !== null || hazards.threatCount > 0;
+    alertEl.classList.toggle('hidden', !danger || mode === 'focus' || mode === 'overview');
+    if (danger) $('alert-text').textContent = field === 'kuiper' ? 'Kuiper belt debris' : field === 'rogue' || (!field && hazards.threatCount) ? 'Rogue asteroids' : 'Asteroid field';
+    const showCombat = (danger || flyUiNow) && mode !== 'focus' && mode !== 'overview';
+    combatHud.classList.toggle('hidden', !showCombat);
+    if (showCombat) {
+      const sh = $('ch-shield');
+      sh.style.width = `${Math.round(hazards.shield * 100)}%`;
+      sh.classList.toggle('low', hazards.shield < 0.35);
+      $('ch-kills').textContent = String(hazards.destroyed);
+      $('ch-speed-row').style.display = experience === 'pilot' ? '' : 'none';
+      $('ch-speed').textContent = `${((shipVel.length() / SHIP_SCALE) / 1000).toFixed(2)} km/s`;
+    }
+    impactShake *= Math.exp(-dt * 3.5);
+
+    const thrustGlow = pilot.active ? Math.max(0, controlsUi.input.thrust) * 0.6 + pilot.boostLevel * 0.7 : 0;
+    ship.setEngines(Math.max(travel.spool, thrustGlow), travel.warp, time);
+    ship.setAlert(danger ? (hazards.shield < 0.35 ? 1 : 0.6) : 0, time);
     const destDist = destination ? auVector(destination.worldPos).distanceTo(auVector(ship.position)) : null;
     const status =
       travel.phase === 'align' ? 'SPOOLING'
       : travel.phase === 'warp' ? 'WARP'
       : travel.phase === 'arrive' ? 'ARRIVING'
+      : travel.phase === 'encounter' ? 'EVASIVE'
+      : pilot.active ? 'MANUAL'
       : destination && !(travel.phase === 'orbit' && travel.target === destination) ? 'READY'
       : travel.phase === 'orbit' ? 'ORBIT' : 'PARKED';
     ship.update(dt, time, system.sun.group.position, {
       target: destination?.def.name ?? null, targetDistanceAU: destDist, time, status,
       progress: travel.travelling ? travel.progress : null,
+      contacts: hazards.threatCount, shield: hazards.shield,
     }, q.reducedMotion);
     if (travel.travelling) {
       $('travel-fill').style.width = `${(travel.progress * 100).toFixed(1)}%`;
@@ -684,7 +886,8 @@ async function main() {
           look.reset(0, HEAD_PITCH);
           hud.classList.remove('hidden');
           setMode('cockpit');
-          toast('Welcome aboard. Drag to look around.');
+          if (experience === 'pilot') showPilotHelp();
+          else toast('Welcome aboard. Drag to look around.');
         }
       }
     } else if (mode === 'cockpit') {
@@ -696,8 +899,19 @@ async function main() {
         const s = travel.spool * 0.003 + travel.warp * 0.009;
         offset.x += s * (Math.sin(time * 47) + 0.5 * Math.sin(time * 83));
         offset.y += s * (Math.sin(time * 53 + 1) + 0.5 * Math.sin(time * 71));
+        const hs = impactShake * 0.05;
+        offset.x += hs * Math.sin(time * 61);
+        offset.y += hs * Math.sin(time * 47 + 2);
+        offset.z += hs * 0.5 * Math.sin(time * 39);
       }
       ship.headPose(look.yaw, look.pitch, camera.position, camera.quaternion, offset);
+    } else if (mode === 'chase') {
+      // the camera swings a little behind the ship in turns
+      chaseQuat.slerp(ship.quaternion, damp(5, dt));
+      chasePose(camera.position, camera.quaternion, chaseQuat);
+      if (!q.reducedMotion && impactShake > 0.01) {
+        camera.position.add(new THREE.Vector3(Math.sin(time * 61), Math.sin(time * 47), 0).multiplyScalar(impactShake * 0.06).applyQuaternion(camera.quaternion));
+      }
     } else if (mode === 'transition') {
       tween.t += dt / tween.duration;
       const k = easeInOutCubic(clamp01(tween.t));
@@ -733,14 +947,16 @@ async function main() {
 
     // warp: wider field of view, stretched stars, streak tunnel
     if (mode !== 'launching') {
-      const fov = 50 + (q.reducedMotion ? 0 : travel.warp * 20 + travel.spool * 2);
+      const fov = 50 + (q.reducedMotion ? 0 : travel.warp * 20 + travel.spool * 2 + pilot.boostLevel * 12);
       if (Math.abs(camera.fov - fov) > 0.01) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
-      stars.uniforms.uStretch.value = travel.warp * 1.5;
+      stars.uniforms.uStretch.value = travel.warp * 1.5 + pilot.boostLevel * 0.35;
     }
     warpFx.update(dt, camera, ship.quaternion, travel.warp, travel.streakSpeed);
+    const dustAlpha = pilot.active ? Math.min(1, pilot.speed / 6) * 0.9 : travel.phase === 'encounter' ? 0.7 : 0;
+    dust.update(camera, mode === 'cockpit' || mode === 'chase' ? dustAlpha : 0, renderer.dpr);
 
     const idle = (performance.now() - lastInput) / 1000;
     controls.autoRotate = !q.reducedMotion && idle > 7 && (mode === 'overview' || mode === 'focus');
@@ -748,7 +964,7 @@ async function main() {
     if (controls.enabled && (mode === 'overview' || mode === 'focus')) controls.update(dt);
 
     // orbit lines: visible from outside, faint from the cockpit, dim while focused
-    const orbitTarget = mode === 'overview' ? 1 : mode === 'cockpit' ? 0.35 : mode === 'focus' ? 0.08 : mode === 'transition' ? 0.5 : 0;
+    const orbitTarget = mode === 'overview' ? 1 : mode === 'cockpit' || mode === 'chase' ? 0.35 : mode === 'focus' ? 0.08 : mode === 'transition' ? 0.5 : 0;
     orbitFade += (orbitTarget - orbitFade) * damp(2, dt);
     system.setOrbitOpacity(orbitFade * 0.22);
 
@@ -761,7 +977,7 @@ async function main() {
 
     // ship pass: only when the ship can matter on screen
     ship.syncCamera(camera);
-    renderer.overlayEnabled = mode === 'cockpit' || mode === 'launching' || ship.distanceTo(camera.position) < 120;
+    renderer.overlayEnabled = mode === 'cockpit' || mode === 'chase' || mode === 'launching' || ship.distanceTo(camera.position) < 120;
 
     // holo label (hovered planet, else the destination)
     if (mode === 'cockpit') {
@@ -797,13 +1013,14 @@ async function main() {
   await nextFrame();
   await nextFrame();
   loading.done();
+  setExperience(experience);
   landing.classList.remove('hidden');
   launchBtn.focus({ preventScroll: true });
   setMode('landing');
   hud.classList.add('hidden');
 
   // expose for debugging in the console
-  Object.assign(window, { __space: { scene, camera, controls, system, ship, renderer, missing, look, travel, warpFx, cutaway, mode: () => mode } });
+  Object.assign(window, { __space: { scene, camera, controls, system, ship, renderer, missing, look, travel, warpFx, cutaway, hazards, pilot, controlsUi, mode: () => mode, setExperience } });
 }
 
 main().catch((err) => {

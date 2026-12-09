@@ -4,7 +4,8 @@ import type { Ship } from '../ship/Ship';
 import { clamp01, easeInOutCubic, easeOutCubic } from '../core/ease';
 import { SUN_RADIUS } from '../scene/planetData';
 
-export type TravelPhase = 'idle' | 'align' | 'warp' | 'arrive' | 'orbit';
+export type TravelPhase = 'idle' | 'align' | 'warp' | 'encounter' | 'arrive' | 'orbit';
+export type EncounterKind = 'belt' | 'rogue';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const SAFE_SUN_DISTANCE = SUN_RADIUS * 3.5;
@@ -33,7 +34,16 @@ export class Travel {
   progress = 0;
 
   private t = 0;
-  readonly durAlign: number;
+  durAlign: number;
+  private readonly fullAlign: number;
+  /** Route position (0..0.9) where the ship drops out for an asteroid encounter, if any. */
+  private encounterU: number | null = null;
+  encounterKind: EncounterKind = 'belt';
+  readonly durEncounter: number;
+  /** Speed during the encounter, world units/s. */
+  readonly encounterSpeed = 3;
+  readonly velocity = new THREE.Vector3();
+  private prevPos = new THREE.Vector3();
   durWarp = 4;
   readonly durArrive: number;
   private p0 = new THREE.Vector3();
@@ -50,18 +60,29 @@ export class Travel {
   onWarpStart?: () => void;
   onDropOut?: () => void;
   onArrive?: (p: Planet) => void;
+  onEncounter?: (kind: EncounterKind) => void;
+  onEncounterEnd?: () => void;
 
   constructor(private ship: Ship, private reducedMotion: boolean) {
-    this.durAlign = reducedMotion ? 0.8 : 1.7;
+    this.fullAlign = this.durAlign = reducedMotion ? 0.8 : 1.7;
+    this.durEncounter = 12;
     this.durArrive = reducedMotion ? 1.2 : 2.6;
   }
 
   get travelling() {
-    return this.phase === 'align' || this.phase === 'warp' || this.phase === 'arrive';
+    return this.phase === 'align' || this.phase === 'warp' || this.phase === 'encounter' || this.phase === 'arrive';
+  }
+
+  /** Leave orbit (free flight takes over). */
+  release() {
+    if (this.travelling) return;
+    this.phase = 'idle';
+    this.target = null;
   }
 
   /** Seconds left until arrival. */
   get eta() {
+    if (this.phase === 'encounter') return this.durEncounter - this.t + 0.9 + 3 + this.durArrive;
     if (this.phase === 'align') return this.durAlign - this.t + this.durWarp + this.durArrive;
     if (this.phase === 'warp') return this.durWarp - this.t + this.durArrive;
     if (this.phase === 'arrive') return this.durArrive - this.t;
@@ -72,8 +93,10 @@ export class Travel {
     this.target = p;
     this.phase = 'align';
     this.t = 0;
+    this.durAlign = this.fullAlign;
     this.p0.copy(this.ship.position);
     this.q0.copy(this.ship.baseQuaternion);
+    this.prevPos.copy(this.p0);
 
     // Orbit slot: on the sunlit side, leaning towards where we come from (so the route never
     // passes through the planet), a little above the orbital plane.
@@ -89,12 +112,47 @@ export class Travel {
     // lift the route until it clears the Sun comfortably
     this.lift = dist * 0.12;
     for (let i = 0; i < 8 && this.minSunDistance() < SAFE_SUN_DISTANCE; i++) this.lift += 45;
+
+    // asteroid encounter: where the route crosses the main belt, otherwise sometimes a rogue swarm
+    this.encounterU = null;
+    const v = new THREE.Vector3();
+    for (let i = 4; i <= 80; i++) {
+      const u = (i / 80) * 0.85;
+      this.bezier(u, v);
+      const r = Math.hypot(v.x, v.z);
+      if (r > 180 && r < 222) {
+        this.encounterU = u;
+        this.encounterKind = 'belt';
+        break;
+      }
+    }
+    if (this.encounterU === null && dist > 150 && Math.random() < 0.35) {
+      this.encounterU = 0.4 + Math.random() * 0.2;
+      this.encounterKind = 'rogue';
+    }
+  }
+
+  /** Re-plan the rest of the route from where we are now (after an encounter). */
+  private resume() {
+    const p = this.target!;
+    this.p0.copy(this.pos);
+    this.q0.copy(this.quat);
+    const dist = this.p0.distanceTo(p.worldPos);
+    this.durWarp = this.reducedMotion ? 2.5 : THREE.MathUtils.clamp(2.2 + (dist / 600) * 2, 2.2, 4);
+    this.approach = Math.max(dist * 0.35, this.orbitDist * 4);
+    this.lift = dist * 0.1;
+    for (let i = 0; i < 8 && this.minSunDistance() < SAFE_SUN_DISTANCE; i++) this.lift += 45;
+    this.encounterU = null;
+    this.durAlign = 0.9;
+    this.phase = 'align';
+    this.t = 0;
   }
 
   /** Jump straight to the arrival. */
   skip() {
     if (!this.travelling) return;
-    if (this.phase !== 'arrive') this.onDropOut?.();
+    if (this.phase === 'encounter') this.onEncounterEnd?.();
+    if (this.phase !== 'arrive' && this.phase !== 'encounter') this.onDropOut?.();
     this.phase = 'arrive';
     this.t = this.durArrive;
   }
@@ -144,6 +202,7 @@ export class Travel {
   update(dt: number) {
     if (this.phase === 'idle') {
       this.spool = Math.max(0, this.spool - dt);
+      this.velocity.set(0, 0, 0);
       return;
     }
     const p = this.target!;
@@ -173,10 +232,25 @@ export class Travel {
       this.warp = Math.min(1, this.t / 0.35);
       this.streakSpeed = 260 * this.warp;
       this.progress = u;
-      if (this.t >= this.durWarp) {
+      if (this.encounterU !== null && u >= this.encounterU) {
+        this.phase = 'encounter';
+        this.t = 0;
+        this.onEncounter?.(this.encounterKind);
+      } else if (this.t >= this.durWarp) {
         this.phase = 'arrive';
         this.t = 0;
         this.onDropOut?.();
+      }
+    } else if (this.phase === 'encounter') {
+      // dropped out of warp: cruise slowly through the field, nose fixed
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.quat);
+      this.pos.addScaledVector(fwd, this.encounterSpeed * dt);
+      this.warp = Math.max(0, this.warp - dt * 3);
+      this.streakSpeed = 260 * this.warp;
+      this.spool = 0.35;
+      if (this.t >= this.durEncounter) {
+        this.onEncounterEnd?.();
+        this.resume();
       }
     } else if (this.phase === 'arrive') {
       const a = clamp01(this.t / this.durArrive);
@@ -206,5 +280,8 @@ export class Travel {
       lookQuat(this.pos, p.worldPos, this.quat);
     }
     this.ship.setPose(this.pos, this.quat);
+    this.velocity.copy(this.pos).sub(this.prevPos).divideScalar(Math.max(dt, 1e-4));
+    if (this.phase === 'warp' || this.phase === 'arrive') this.velocity.set(0, 0, 0); // warp space is not "real" motion
+    this.prevPos.copy(this.pos);
   }
 }

@@ -33,6 +33,8 @@ export class Ship {
   private engineBase: THREE.Color;
   private warpLight: THREE.PointLight;
   private stripBase: [THREE.MeshBasicMaterial, THREE.Color][] = [];
+  private alarmLight: THREE.PointLight;
+  private static RED = new THREE.Color(3, 0.15, 0.1);
 
   constructor(gl: THREE.WebGLRenderer, quality: Quality, planets: Planet[], sunIntensity: number) {
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.02, 4000);
@@ -69,6 +71,10 @@ export class Ship {
     this.warpLight = new THREE.PointLight(0x7aa8ff, 0, 12, 1.5);
     this.warpLight.position.set(0, 2.4, -8.5);
     this.scene.add(this.warpLight);
+    // red alert
+    this.alarmLight = new THREE.PointLight(0xff2a1a, 0, 7, 1.5);
+    this.alarmLight.position.set(0, 2.7, -3.6);
+    this.scene.add(this.alarmLight);
     this.engineBase = this.parts.engineGlow.color.clone();
     for (const m of this.parts.strips) this.stripBase.push([m, m.color.clone()]);
     const overhead = new THREE.PointLight(0xffd2a0, 0.9, 4, 2);
@@ -119,6 +125,13 @@ export class Ship {
     const flicker = 0.85 + 0.15 * Math.sin(time * 31) * Math.sin(time * 17);
     this.warpLight.intensity = warp * 3 * flicker + spool * 0.4;
     for (const [m, base] of this.stripBase) m.color.copy(base).multiplyScalar(1 + spool * 0.6 + warp * 1.2 * flicker);
+  }
+
+  /** Red alert: pulsing red light and strips (call after setEngines). 0..1 */
+  setAlert(level: number, time: number) {
+    const pulse = level * (0.5 + 0.5 * Math.sin(time * 7));
+    this.alarmLight.intensity = pulse * 3.5;
+    if (level > 0) for (const [m] of this.stripBase) m.color.lerp(Ship.RED, pulse * 0.8);
   }
 
   /** Park the ship at `pos`, nose pointing at `lookAt`. */

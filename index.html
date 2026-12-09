@@ -22,6 +22,14 @@
       <h1 class="title">VOYAGER</h1>
       <p class="subtitle">A journey through the Solar System</p>
       <button id="launch" class="launch-btn" type="button"><span>Launch</span></button>
+      <div class="mode-pick" role="radiogroup" aria-label="How do you want to travel?">
+        <button type="button" class="mode-opt" role="radio" data-mode="watch">
+          <b>Watch</b><small>Sit back: the ship flies and defends itself</small>
+        </button>
+        <button type="button" class="mode-opt" role="radio" data-mode="pilot">
+          <b>Pilot</b><small>Fly it yourself and blast asteroids</small>
+        </button>
+      </div>
     </section>
 
     <div id="labels" aria-hidden="true"></div>
@@ -31,6 +39,10 @@
       <div id="focus-name" class="focus-name"></div>
       <button id="btn-view" class="hud-btn view-btn" type="button">Outside view</button>
       <div id="hud-hint" class="hud-hint"></div>
+      <div id="mode-switch" class="mode-switch" role="radiogroup" aria-label="Mode">
+        <button type="button" role="radio" data-mode="watch">Watch</button>
+        <button type="button" role="radio" data-mode="pilot">Pilot</button>
+      </div>
     </nav>
 
     <div id="holo-label" class="holo-label hidden" aria-hidden="true"></div>
@@ -71,6 +83,28 @@
     </div>
     <button id="skip" class="skip-btn hidden" type="button">Skip ›</button>
     <div id="flash" aria-hidden="true"></div>
+    <div id="hit-flash" aria-hidden="true"></div>
+    <div id="alert" class="alert hidden" role="alert"><span id="alert-text">Asteroid field</span></div>
+    <div id="combat-hud" class="combat-hud hidden" aria-live="off">
+      <div class="ch-row"><span>Shield</span><div class="ch-bar"><div id="ch-shield"></div></div></div>
+      <div class="ch-row" id="ch-speed-row"><span>Speed</span><b id="ch-speed">0</b></div>
+      <div class="ch-row"><span>Destroyed</span><b id="ch-kills">0</b></div>
+    </div>
+    <aside id="pilot-help" class="pilot-help hidden" aria-label="Pilot controls">
+      <button id="pilot-help-close" class="ghost-btn" type="button" aria-label="Close">✕</button>
+      <div class="dest-kicker">You have the controls</div>
+      <dl class="keys-desktop">
+        <dt>W / S</dt><dd>Thrust / brake</dd>
+        <dt>A / D · ← / →</dt><dd>Turn</dd>
+        <dt>↑ / ↓</dt><dd>Nose up / down</dd>
+        <dt>Q / E</dt><dd>Roll</dd>
+        <dt>Shift</dt><dd>Boost</dd>
+        <dt>Click · Space</dt><dd>Fire lasers</dd>
+        <dt>V</dt><dd>Cockpit / chase camera</dd>
+      </dl>
+      <p class="keys-touch">Left stick to steer, THRUST and BOOST to fly, FIRE to shoot (it aims at the nearest rock). Tap the holo-map to warp.</p>
+      <p>Asteroids live in the belt between Mars and Jupiter. Fly there, or set a warp course across it.</p>
+    </aside>
 
     <div id="toast" class="toast" role="status"></div>
   </body>

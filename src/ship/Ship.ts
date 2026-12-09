@@ -30,6 +30,9 @@ export class Ship {
   private world = new THREE.Matrix4();
   private blinkAcc = 0;
   private colors: THREE.Color[] = [];
+  private engineBase: THREE.Color;
+  private warpLight: THREE.PointLight;
+  private stripBase: [THREE.MeshBasicMaterial, THREE.Color][] = [];
 
   constructor(gl: THREE.WebGLRenderer, quality: Quality, planets: Planet[], sunIntensity: number) {
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.02, 4000);
@@ -62,6 +65,12 @@ export class Ship {
     this.holoLight = new THREE.PointLight(0x5fd8ff, 1.6, 3.5, 2);
     this.holoLight.position.copy(HOLO_POS).add(new THREE.Vector3(0, 0.1, 0));
     this.scene.add(this.holoLight);
+    // blue light from ahead while in warp
+    this.warpLight = new THREE.PointLight(0x7aa8ff, 0, 12, 1.5);
+    this.warpLight.position.set(0, 2.4, -8.5);
+    this.scene.add(this.warpLight);
+    this.engineBase = this.parts.engineGlow.color.clone();
+    for (const m of this.parts.strips) this.stripBase.push([m, m.color.clone()]);
     const overhead = new THREE.PointLight(0xffd2a0, 0.9, 4, 2);
     overhead.position.set(0, 2.7, -3.0);
     this.scene.add(overhead);
@@ -87,6 +96,29 @@ export class Ship {
       ind.getColorAt(i, c);
       this.colors.push(c);
     }
+  }
+
+  get baseQuaternion() {
+    return this.baseQuat;
+  }
+
+  /** Set the ship's pose directly (travel / orbit). The idle float is added on top. */
+  setPose(pos: THREE.Vector3, quat: THREE.Quaternion) {
+    this.position.copy(pos);
+    this.baseQuat.copy(quat);
+    this.quaternion.copy(quat);
+  }
+
+  /**
+   * Engine and warp state: brighter nozzles, blue warp light flooding the cockpit,
+   * light strips flaring.
+   */
+  setEngines(spool: number, warp: number, time: number) {
+    const e = this.parts.engineGlow.color;
+    e.copy(this.engineBase).multiplyScalar(1 + spool * 2.5 + warp * 4);
+    const flicker = 0.85 + 0.15 * Math.sin(time * 31) * Math.sin(time * 17);
+    this.warpLight.intensity = warp * 3 * flicker + spool * 0.4;
+    for (const [m, base] of this.stripBase) m.color.copy(base).multiplyScalar(1 + spool * 0.6 + warp * 1.2 * flicker);
   }
 
   /** Park the ship at `pos`, nose pointing at `lookAt`. */

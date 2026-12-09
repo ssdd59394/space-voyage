@@ -16,6 +16,8 @@ import { Loading, nextFrame } from './ui/Loading';
 import { Ship } from './ship/Ship';
 import { HEAD } from './ship/ShipModel';
 import { CockpitLook } from './ship/CockpitLook';
+import { Travel } from './travel/Travel';
+import { WarpEffect } from './travel/WarpEffect';
 
 type Mode = 'loading' | 'landing' | 'launching' | 'cockpit' | 'overview' | 'transition' | 'focus';
 
@@ -110,7 +112,10 @@ async function main() {
   const ship = new Ship(gl, q, system.planets, system.sun.light.intensity);
   ship.place(SHIP_POS, SHIP_AIM);
   renderer.addOverlayScene(ship.scene, ship.camera);
-  ship.screens.update(0, { target: null, targetDistanceAU: null, time: 0 }, true);
+  ship.screens.update(0, { target: null, targetDistanceAU: null, time: 0, status: 'PARKED', progress: null }, true);
+  const warpFx = new WarpEffect(q.isMobile ? 500 : 1200);
+  scene.add(warpFx.group);
+  const travel = new Travel(ship, q.reducedMotion);
 
   loading.set(0.8, 'Compiling shaders…');
   await nextFrame();
@@ -152,6 +157,9 @@ async function main() {
   const holoLabel = $('holo-label');
   const card = $('dest-card');
   const toastEl = $('toast');
+  const travelHud = $('travel-hud');
+  const skipBtn = $<HTMLButtonElement>('skip');
+  const flashEl = $('flash');
   const labels = new Labels($('labels'));
   labels.add('Sun', () => system.sun.group.position, 20);
   system.planets.forEach((p) => labels.add(p.def.name, () => p.worldPos, p.def.radius, () => focusPlanet(p)));
@@ -174,17 +182,30 @@ async function main() {
     pointer.set((e.clientX / innerWidth) * 2 - 1, -((e.clientY / innerHeight) * 2 - 1));
   });
 
+  function flash(strength = 1) {
+    flashEl.style.transition = 'none';
+    flashEl.style.opacity = String(strength * (q.reducedMotion ? 0.3 : 0.85));
+    void flashEl.offsetWidth;
+    flashEl.style.transition = `opacity ${q.reducedMotion ? 0.4 : 0.9}s ease-out`;
+    flashEl.style.opacity = '0';
+  }
+
   function setMode(m: Mode) {
     mode = m;
     const inCockpit = m === 'cockpit';
+    const moving = travel.travelling;
     look.enabled = inCockpit;
     labels.visible = m === 'overview' || m === 'focus';
     viewBtn.textContent = inCockpit ? 'Outside view' : 'Cockpit';
-    viewBtn.classList.toggle('hidden', !(m === 'cockpit' || m === 'overview' || m === 'focus'));
+    viewBtn.classList.toggle('hidden', moving || !(m === 'cockpit' || m === 'overview' || m === 'focus'));
     backBtn.classList.toggle('hidden', m !== 'focus');
-    if (m !== 'focus') focusName.textContent = '';
-    card.classList.toggle('hidden', !(inCockpit && destination));
-    hint.textContent = inCockpit
+    focusName.textContent = m === 'focus' && focused ? focused.def.name : travel.phase === 'orbit' && travel.target ? `${travel.target.def.name} orbit` : '';
+    card.classList.toggle('hidden', moving || !(inCockpit && destination) || (travel.phase === 'orbit' && travel.target === destination));
+    travelHud.classList.toggle('hidden', !moving);
+    skipBtn.classList.toggle('hidden', !moving);
+    hint.textContent = moving
+      ? 'Drag to look around · Skip to arrive now'
+      : inCockpit
       ? 'Drag to look around · Tap a planet on the holo-map to set a course'
       : m === 'overview' || m === 'focus'
         ? 'Drag to orbit · Scroll / pinch to zoom · Click a planet'
@@ -216,8 +237,36 @@ async function main() {
   }
   $('dest-clear').addEventListener('click', () => selectDestination(null));
   $('dest-engage').addEventListener('click', () => {
-    if (destination) toast(`Course locked on ${destination.def.name}. Warp drive comes online in stage 3.`);
+    if (!destination || travel.travelling || mode !== 'cockpit') return;
+    if (travel.phase === 'orbit' && travel.target === destination) {
+      toast(`Already in orbit around ${destination.def.name}.`);
+      return;
+    }
+    destination.loadHighRes();
+    travel.start(destination);
+    $('travel-dest').textContent = destination.def.name;
+    $('travel-status').textContent = 'Spooling warp drive';
+    setMode(mode);
+    skipBtn.focus({ preventScroll: true });
   });
+  travel.onWarpStart = () => {
+    flash(0.7);
+    $('travel-status').textContent = 'Warp';
+  };
+  travel.onDropOut = () => {
+    flash(0.45);
+    $('travel-status').textContent = 'Dropping out of warp';
+  };
+  travel.onArrive = (p) => {
+    setMode(mode);
+    toast(`Arrived in orbit around ${p.def.name}.`);
+  };
+  function skipTravel() {
+    if (!travel.travelling) return;
+    flash(0.8);
+    travel.skip();
+  }
+  skipBtn.addEventListener('click', skipTravel);
 
   // ---------------------------------------------------------------- launch flight
   // Phase A: deep space -> behind the parked ship. Phase B: swoop over the hull, through the canopy, into the seat.
@@ -298,10 +347,13 @@ async function main() {
   }
 
   const lastPlanetPos = new THREE.Vector3();
+  let followShip = false;
+  const lastShipPos = new THREE.Vector3();
   function focusPlanet(p: Planet) {
     if (mode !== 'overview' && mode !== 'focus') return;
     if (focused === p && mode === 'focus') return;
     focused = p;
+    followShip = false;
     p.loadHighRes();
     const offset = viewOffset(p);
     startTween(() => p.worldPos.clone().add(offset), () => p.worldPos.clone(), () => {
@@ -318,6 +370,7 @@ async function main() {
   function toOverview() {
     if (mode !== 'focus') return;
     focused = null;
+    followShip = false;
     startTween(() => OVERVIEW_POS.clone(), () => OVERVIEW_LOOK.clone(), () => {
       setMode('overview');
       controls.target.copy(OVERVIEW_LOOK);
@@ -338,6 +391,8 @@ async function main() {
       () => ship.position.clone(),
       () => {
         setMode('overview');
+        followShip = true;
+        lastShipPos.copy(ship.position);
         controls.target.copy(ship.position);
         controls.minDistance = 0.4;
         controls.maxDistance = 2600;
@@ -367,7 +422,8 @@ async function main() {
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (mode === 'focus') toOverview();
+      if (travel.travelling) skipTravel();
+      else if (mode === 'focus') toOverview();
       else if (mode === 'cockpit' && destination) selectDestination(null);
     }
     if ((e.key === 'v' || e.key === 'V') && !e.repeat) viewBtn.click();
@@ -383,6 +439,7 @@ async function main() {
   canvas.addEventListener('pointerup', (e) => {
     if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8 || performance.now() - downAt.t > 500) return;
     if (mode === 'cockpit') {
+      if (travel.travelling) return;
       const i = pickHolo(e.clientX, e.clientY);
       if (i >= 0) {
         selectDestination(system.planets[i]);
@@ -454,8 +511,23 @@ async function main() {
     pointerSmooth.lerp(pointer, damp(3, dt));
 
     system.update(time, dt, yearsPerSecond, renderer.dpr);
+    travel.update(dt);
+    ship.setEngines(travel.spool, travel.warp, time);
     const destDist = destination ? auVector(destination.worldPos).distanceTo(auVector(ship.position)) : null;
-    ship.update(dt, time, system.sun.group.position, { target: destination?.def.name ?? null, targetDistanceAU: destDist, time }, q.reducedMotion);
+    const status =
+      travel.phase === 'align' ? 'SPOOLING'
+      : travel.phase === 'warp' ? 'WARP'
+      : travel.phase === 'arrive' ? 'ARRIVING'
+      : destination && !(travel.phase === 'orbit' && travel.target === destination) ? 'READY'
+      : travel.phase === 'orbit' ? 'ORBIT' : 'PARKED';
+    ship.update(dt, time, system.sun.group.position, {
+      target: destination?.def.name ?? null, targetDistanceAU: destDist, time, status,
+      progress: travel.travelling ? travel.progress : null,
+    }, q.reducedMotion);
+    if (travel.travelling) {
+      $('travel-fill').style.width = `${(travel.progress * 100).toFixed(1)}%`;
+      $('travel-eta').textContent = `ETA ${travel.eta.toFixed(1)} s`;
+    }
 
     // lazy high-res textures when the camera gets close
     for (const p of system.planets) {
@@ -507,8 +579,15 @@ async function main() {
       }
     } else if (mode === 'cockpit') {
       look.update(dt);
-      const breathe = q.reducedMotion ? undefined : new THREE.Vector3(0, Math.sin(time * 1.1) * 0.004, 0);
-      ship.headPose(look.yaw, look.pitch, camera.position, camera.quaternion, breathe);
+      const offset = new THREE.Vector3();
+      if (!q.reducedMotion) {
+        offset.y = Math.sin(time * 1.1) * 0.004;
+        // engine rumble while spooling, harder buffeting in warp
+        const s = travel.spool * 0.003 + travel.warp * 0.009;
+        offset.x += s * (Math.sin(time * 47) + 0.5 * Math.sin(time * 83));
+        offset.y += s * (Math.sin(time * 53 + 1) + 0.5 * Math.sin(time * 71));
+      }
+      ship.headPose(look.yaw, look.pitch, camera.position, camera.quaternion, offset);
     } else if (mode === 'transition') {
       tween.t += dt / tween.duration;
       const k = easeInOutCubic(clamp01(tween.t));
@@ -524,7 +603,24 @@ async function main() {
       camera.position.add(focused.worldPos.clone().sub(lastPlanetPos));
       controls.target.copy(focused.worldPos);
       lastPlanetPos.copy(focused.worldPos);
+    } else if (mode === 'overview' && followShip) {
+      // ride along with the ship (it moves while in orbit)
+      const d = ship.position.clone().sub(lastShipPos);
+      camera.position.add(d);
+      controls.target.add(d);
+      lastShipPos.copy(ship.position);
     }
+
+    // warp: wider field of view, stretched stars, streak tunnel
+    if (mode !== 'launching') {
+      const fov = 50 + (q.reducedMotion ? 0 : travel.warp * 20 + travel.spool * 2);
+      if (Math.abs(camera.fov - fov) > 0.01) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      }
+      stars.uniforms.uStretch.value = travel.warp * 1.5;
+    }
+    warpFx.update(dt, camera, ship.quaternion, travel.warp, travel.streakSpeed);
 
     const idle = (performance.now() - lastInput) / 1000;
     controls.autoRotate = !q.reducedMotion && idle > 7 && (mode === 'overview' || mode === 'focus');
@@ -584,7 +680,7 @@ async function main() {
   hud.classList.add('hidden');
 
   // expose for debugging in the console
-  Object.assign(window, { __space: { scene, camera, controls, system, ship, renderer, missing, look } });
+  Object.assign(window, { __space: { scene, camera, controls, system, ship, renderer, missing, look, travel, warpFx, mode: () => mode } });
 }
 
 main().catch((err) => {

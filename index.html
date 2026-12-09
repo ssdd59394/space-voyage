@@ -46,6 +46,15 @@
       </div>
     </aside>
 
+    <div id="travel-hud" class="travel-hud hidden" aria-live="polite">
+      <div class="travel-kicker" id="travel-status">Spooling warp drive</div>
+      <div class="travel-dest" id="travel-dest"></div>
+      <div class="travel-bar"><div class="travel-fill" id="travel-fill"></div></div>
+      <div class="travel-eta" id="travel-eta"></div>
+    </div>
+    <button id="skip" class="skip-btn hidden" type="button">Skip ›</button>
+    <div id="flash" aria-hidden="true"></div>
+
     <div id="toast" class="toast" role="status"></div>
   </body>
   <script type="module" src="/src/main.ts"></script>

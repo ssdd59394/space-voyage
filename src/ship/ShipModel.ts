@@ -95,6 +95,7 @@ export interface ShipParts {
   indicators: THREE.InstancedMesh;
   navLights: THREE.Mesh[];
   engineGlow: THREE.MeshBasicMaterial;
+  strips: THREE.MeshBasicMaterial[];
   glass: THREE.Mesh;
 }
 
@@ -308,5 +309,5 @@ export function buildShip(shadows: boolean, anisotropy: number): ShipParts {
   root.add(beacon);
   navLights.push(beacon);
 
-  return { root, screenAnchors, indicators, navLights, engineGlow, glass };
+  return { root, screenAnchors, indicators, navLights, engineGlow, strips: [stripCyan, stripWarm], glass };
 }

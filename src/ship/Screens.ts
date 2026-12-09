@@ -4,6 +4,10 @@ export interface ScreenInfo {
   target: string | null;
   targetDistanceAU: number | null;
   time: number;
+  /** e.g. PARKED, SPOOLING, WARP, ORBIT */
+  status: string;
+  /** 0..1 while travelling */
+  progress: number | null;
 }
 
 type Painter = (g: CanvasRenderingContext2D, w: number, h: number, info: ScreenInfo, t: number) => void;
@@ -64,13 +68,16 @@ const nav: Painter = (g, w, h, info, t) => {
     ['VELOCITY', `${(0.0021 + Math.sin(t * 0.7) * 0.0001).toFixed(4)} c`],
     ['DESTINATION', info.target ? info.target.toUpperCase() : '— NONE —', info.target ? AMBER : undefined],
     ['RANGE', info.targetDistanceAU != null ? `${info.targetDistanceAU.toFixed(2)} AU` : '—'],
-    ['WARP DRIVE', info.target ? 'READY' : 'STANDBY', info.target ? AMBER : undefined],
+    ['STATUS', info.status, info.status === 'WARP' || info.status === 'SPOOLING' ? AMBER : undefined],
   ];
   rows.forEach(([k, v, col], i) => {
     g.fillStyle = CY_DIM; g.fillText(k, 18, 70 + i * 34);
     g.fillStyle = col ?? CY; g.fillText(v, w * 0.48, 70 + i * 34);
   });
-  if (info.target && Math.sin(t * 5) > 0) {
+  if (info.progress != null) {
+    g.strokeStyle = CY_DIM; g.strokeRect(18, h - 30, w - 36, 10);
+    g.fillStyle = AMBER; g.fillRect(20, h - 28, (w - 40) * info.progress, 6);
+  } else if (info.target && Math.sin(t * 5) > 0) {
     g.fillStyle = AMBER;
     g.fillRect(w - 30, 18, 12, 12);
   }
